@@ -1,0 +1,8 @@
+.env
+explicacao.md
+sample_video.mp4
+credentials.json
+config/token.json
+temp_*.mp4
+database/
+outputs/
