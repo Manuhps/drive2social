@@ -1,1 +1,1 @@
-"""Camada de persistência (SQLite) do Drive2Social Pipeline."""
+"""Camada de persistência (SQLite) do drive2social."""

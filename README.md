@@ -1,13 +1,15 @@
-# Drive2Social Pipeline
+# drive2social
 
-[![CI](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml)
+[![CI](https://github.com/Manuhps/drive2social/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuhps/drive2social/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
-Pipeline em Python, orquestrada com **LangGraph**, que percorre pastas de clientes no **Google Drive**, envia cada vídeo MP4 novo para o **Gemini** (análise multimodal de imagem e áudio) e gera uma descrição curta em português de Portugal pronta a rever e publicar. Corre em lote (execução manual), processa até 5 vídeos em paralelo por cliente, guarda o estado de cada vídeo numa base de dados SQLite (com tentativas e motivo de erro) para não repetir os já tratados e voltar a tentar os que falharam e tem testes automáticos com mocks e CI no GitHub Actions.
+Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google Drive** com vídeos MP4. O **LangGraph** processa cada vídeo novo, o **Gemini** analisa imagem e áudio e gera uma descrição curta em português de Portugal, e uma base de dados **SQLite** guarda o estado de cada vídeo para não repetir os já tratados e voltar a tentar os que falharam. Inclui CLI, validação da configuração com Pydantic, retries com backoff, logging estruturado, 130 testes com mocks e CI no GitHub Actions.
 
 > Projeto de portfólio de backend e IA aplicada. A descrição gerada é um rascunho: deve ser revista antes de publicar.
 
 ## Índice
-- [Arquitetura](#arquitetura)
+- [Como funciona](#como-funciona)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Instalação e configuração](#instalação-e-configuração)
 - [Comandos](#comandos)
@@ -16,31 +18,25 @@ Pipeline em Python, orquestrada com **LangGraph**, que percorre pastas de client
 - [Roadmap](#roadmap)
 - [Licença](#licença)
 
-## Arquitetura
+## Como funciona
 
-Para cada cliente, o `main.py` lista os vídeos pendentes e corre o grafo uma vez por vídeo, em paralelo (até 5 threads).
+![Mapa de arquitetura do drive2social](docs/arquitetura.png)
 
-```mermaid
-flowchart LR
-    A[main.py<br/>lista MP4 pendentes] --> B[fetch_video<br/>download do Drive]
-    B --> C[generate_description<br/>Gemini]
-    C --> D[deliver_content]
-    D -->|sem erro| E[.txt em outputs/ + upload para o Drive<br/>marca como processado]
-    D -->|com error| F[não grava nem marca<br/>volta a ser tentado]
-    E --> G[apaga MP4 temporário]
-    F --> G
-```
+O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a partir de [`docs/arquitetura.drawio`](docs/arquitetura.drawio).
 
-- **fetch_video**: descarrega o MP4 para um ficheiro temporário.
-- **generate_description**: envia o vídeo ao Gemini, espera o processamento (com timeout), gera a descrição e apaga sempre o ficheiro remoto.
-- **deliver_content**: só entrega e marca o vídeo como processado se não houver `error`; o MP4 temporário é removido em qualquer caso.
+1. **Entrada:** `python main.py` lê o `config/clients.json` e valida-o com Pydantic (um erro para a execução logo no arranque).
+2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
+3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
+4. **generate_description:** envia o vídeo ao Gemini, espera o processamento com timeout e gera a legenda; o ficheiro remoto é sempre apagado.
+5. **deliver_content:** grava o `.txt` em `outputs/`, envia-o para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
+6. **Transversal:** chamadas ao Drive e ao Gemini com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
 Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 ## Estrutura do projeto
 
 ```text
-drive2social-pipeline/
+drive2social/
 ├── main.py                     # Orquestração: clientes, threads e resumo final
 ├── agent/
 │   └── graph.py                # AgentState (estado partilhado pelos nós)
@@ -59,7 +55,11 @@ drive2social-pipeline/
 ├── storage/
 │   └── db.py                   # SQLite: esquema, máquina de estados e migração do JSON antigo
 ├── tests/                      # 130 testes pytest, só com mocks e SQLite temporário
-├── docs/ARQUITETURA.md
+├── docs/
+│   ├── ARQUITETURA.md          # Documentação técnica
+│   ├── arquitetura.drawio      # Diagrama editável (draw.io)
+│   ├── arquitetura.png         # Imagem do diagrama usada neste README
+│   └── gerar_diagrama.py       # Gera o .drawio e o .png a partir da mesma definição
 ├── .github/workflows/ci.yml    # ruff, pytest e pip-audit
 ├── pyproject.toml / requirements.txt
 └── .env.example
@@ -74,8 +74,8 @@ Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/tok
 Requisitos: Python 3.11 ou superior, uma chave da API do Gemini e um projeto no Google Cloud com a Google Drive API ativa.
 
 ```bash
-git clone https://github.com/Manuhps/drive2social-pipeline.git
-cd drive2social-pipeline
+git clone https://github.com/Manuhps/drive2social.git
+cd drive2social
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"        # ou: pip install -r requirements.txt (só execução)

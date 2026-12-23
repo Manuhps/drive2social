@@ -1,6 +1,6 @@
 # Configuração do projeto, dependências e ferramentas (ruff e pytest)
 [project]
-name = "drive2social-pipeline"
+name = "drive2social"
 version = "0.3.0"
 description = "Pipeline em Python que sincroniza pastas do Google Drive e usa IA para gerar descrições para redes sociais."
 readme = "README.md"

@@ -1,6 +1,10 @@
 # Arquitetura
 
-Este documento descreve a arquitetura atual do Drive2Social Pipeline e a arquitetura alvo das Fases 2 e 3.
+Este documento descreve a arquitetura atual do drive2social e a arquitetura alvo das Fases 2 e 3.
+
+![Mapa de arquitetura do drive2social](arquitetura.png)
+
+Fonte editável: [arquitetura.drawio](arquitetura.drawio).
 
 ## 1. Visão geral
 
