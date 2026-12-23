@@ -1,6 +1,6 @@
 # Configuração do projeto, dependências e ferramentas (ruff e pytest)
 [project]
-name = "drive2social-pipeline"
+name = "drive2social"
 version = "0.3.0"
 description = "Pipeline em Python que sincroniza pastas do Google Drive e usa IA para gerar descrições para redes sociais."
 readme = "README.md"
@@ -41,3 +41,7 @@ select = ["E", "F", "W", "I", "B"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+
+[tool.ruff.lint.per-file-ignores]
+# Tabela de coordenadas do diagrama: linhas longas de propósito, para cada caixa ficar numa só linha
+"docs/gerar_diagrama.py" = ["E501"]

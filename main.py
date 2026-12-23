@@ -1,5 +1,5 @@
 """
-Ponto de entrada e CLI do Drive2Social Pipeline.
+Ponto de entrada e CLI do drive2social.
 
 Exemplos:
     python main.py                          # todos os clientes ativos
