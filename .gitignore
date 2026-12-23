@@ -23,3 +23,8 @@ __pycache__/
 # Ambientes virtuais
 .venv/
 venv/
+
+# Metadados de instalação local (pip install -e)
+*.egg-info/
+build/
+dist/

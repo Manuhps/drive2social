@@ -1,0 +1,41 @@
+# CI: lint (ruff), testes (pytest, só com mocks) e auditoria de dependências (pip-audit)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Permissões mínimas: o workflow só precisa de ler o código
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Python 3.11 com cache do pip
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.txt
+
+      - name: Instalar dependências do projeto e de desenvolvimento
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Testes (pytest)
+        run: pytest -v
+
+      - name: Auditoria de dependências (pip-audit)
+        run: pip-audit -r requirements.txt

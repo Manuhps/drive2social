@@ -1,14 +1,16 @@
-import config.settings  # Tem de ser o primeiro import para carregar o .env antes de tudo
 import concurrent.futures
 import json
 import os
 import time
-from langgraph.graph import StateGraph, START, END
+
+from langgraph.graph import END, START, StateGraph
+
+import config.settings  # noqa: F401  Carrega o .env antes dos restantes módulos do projeto
 from agent.graph import AgentState
-from config.validation import validar_drive_folder_id, nome_cliente_seguro
+from config.validation import nome_cliente_seguro, validar_drive_folder_id
+from nodes.deliver_content import deliver_content_node
 from nodes.fetch_video import fetch_video_node, get_unprocessed_videos_list
 from nodes.generate_description import generate_description_node
-from nodes.deliver_content import deliver_content_node
 
 # Cooldown entre clientes para evitar rate limiting (503) da API do Gemini
 COOLDOWN_BETWEEN_CLIENTS = 5

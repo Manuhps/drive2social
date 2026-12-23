@@ -1,4 +1,5 @@
-from typing import TypedDict, Optional
+from typing import Optional, TypedDict
+
 
 # Definir a tipagem do Estado do Agente (AgentState)
 # Este estado viaja por todos os nós do grafo, isolando os dados de cada cliente

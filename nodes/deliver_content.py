@@ -1,9 +1,10 @@
 import io
-import os
 import json
+import os
 import threading
+
 from agent.graph import AgentState
-from config.validation import nome_cliente_seguro, caminho_dentro_de
+from config.validation import caminho_dentro_de, nome_cliente_seguro
 
 DATABASE_FILE = os.path.join(os.path.dirname(__file__), '..', 'database', 'processed_videos.json')
 OUTPUTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
@@ -41,8 +42,9 @@ def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str,
     Faz o upload da descrição (.txt) para a pasta do Google Drive do cliente.
     Lança exceção em caso de falha (antes o erro era engolido e o vídeo dado como entregue).
     """
-    from nodes.fetch_video import _get_drive_service
     from googleapiclient.http import MediaIoBaseUpload
+
+    from nodes.fetch_video import _get_drive_service
 
     service = _get_drive_service()
     file_metadata = {
