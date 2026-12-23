@@ -1,103 +1,155 @@
-# Drive2Social Pipeline 🚀
+# Drive2Social Pipeline
 
 [![CI](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml)
 
-Uma infraestrutura de automação desenvolvida em Python para agências de redes sociais e gestores de conteúdo. O **Drive2Social Pipeline** atua como um agente autónomo que sincroniza pastas do Google Drive com inteligência artificial multimodal, transformando vídeos "crus" em legendas de alta conversão prontas a publicar.
+Pipeline em Python, orquestrada com **LangGraph**, que percorre pastas de clientes no **Google Drive**, envia cada vídeo MP4 novo para o **Gemini** (análise multimodal de imagem e áudio) e gera uma descrição curta em português de Portugal pronta a rever e publicar. Corre em lote (execução manual), processa até 5 vídeos em paralelo por cliente, guarda o estado dos vídeos já tratados para não os repetir e tem testes automáticos com mocks e CI no GitHub Actions.
 
----
+> Projeto de portfólio de backend e IA aplicada. A descrição gerada é um rascunho: deve ser revista antes de publicar.
 
-## 🎯 O Problema que Resolve
+## Índice
+- [Arquitetura](#arquitetura)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Instalação e configuração](#instalação-e-configuração)
+- [Comandos](#comandos)
+- [Variáveis de ambiente](#variáveis-de-ambiente)
+- [Segurança, privacidade e limitações atuais](#segurança-privacidade-e-limitações-atuais)
+- [Roadmap](#roadmap)
+- [Licença](#licença)
 
-A gestão de múltiplas contas de clientes (ex: 20 a 60 vídeos por cliente/mês) envolve horas de trabalho repetitivo: descarregar ficheiros pesados, analisar o conteúdo visual e sonoro, escrever copy, e organizar ficheiros de texto para publicação. 
+## Arquitetura
 
-Esta ferramenta **elimina 99% do trabalho ativo**, passando toda a carga computacional para processos em segundo plano através de paralelismo (multithreading) e APIs oficiais.
+Para cada cliente, o `main.py` lista os vídeos pendentes e corre o grafo uma vez por vídeo, em paralelo (até 5 threads).
 
----
+```mermaid
+flowchart LR
+    A[main.py<br/>lista MP4 pendentes] --> B[fetch_video<br/>download do Drive]
+    B --> C[generate_description<br/>Gemini]
+    C --> D[deliver_content]
+    D -->|sem erro| E[.txt em outputs/ + upload para o Drive<br/>marca como processado]
+    D -->|com error| F[não grava nem marca<br/>volta a ser tentado]
+    E --> G[apaga MP4 temporário]
+    F --> G
+```
 
-## ✨ Funcionalidades Principais
+- **fetch_video**: descarrega o MP4 para um ficheiro temporário.
+- **generate_description**: envia o vídeo ao Gemini, espera o processamento (com timeout), gera a descrição e apaga sempre o ficheiro remoto.
+- **deliver_content**: só entrega e marca o vídeo como processado se não houver `error`; o MP4 temporário é removido em qualquer caso.
 
-* **Sincronização Direta na Cloud (Google Drive API):** Ouve e extrai automaticamente novos vídeos de pastas partilhadas de clientes.
-* **Processamento Paralelo (Multithreading):** Processa múltiplos vídeos simultaneamente (lotes de 5), reduzindo horas de espera para apenas alguns minutos.
-* **Análise Multimodal (Gemini Flash):** Utiliza o modelo `gemini-3.1-flash-lite` para "assistir" ao vídeo (analisando frames visuais e áudio nativo) e redigir descrições contextuais precisas.
-* **Sistema "Zero-Hallucination":** Aplicação rígida de System Prompts para garantir tom de voz, limite de frases, restrição de hashtags e remoção da primeira fala.
-* **Exportação Dupla (Local + Cloud):** Grava os textos finais organizados no teu disco local (`outputs/`) e faz o **upload automático do `.txt` de volta para a pasta do Drive do cliente** (facilitando o agendamento mobile via telemóvel).
-* **Memória Anti-Duplicação:** Base de dados JSON local impede que o mesmo vídeo seja faturado ou processado duas vezes.
-* **Limpeza Automática:** Remove os ficheiros `.mp4` do computador imediatamente após o processamento para poupar espaço em disco.
+Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
----
+## Estrutura do projeto
 
-## 🏗️ Arquitetura do Sistema
-
-A pipeline assenta em **LangGraph** (orquestração de agentes) e flui em quatro etapas isoladas por cliente:
-
-1. **`fetch_video_node`**: Lista ficheiros MP4 pendentes e descarrega os vídeos necessários de forma simultânea.
-2. **`generate_description_node`**: Envia os ficheiros para o backend da Google e aplica a camada de IA Generativa.
-3. **`deliver_content_node`**: Grava os `.txt` localmente, faz o upload para o Drive, atualiza a base de dados de "processados", e limpa ficheiros temporários.
-4. **Main (Orquestrador)**: Gere a lista de clientes, reinicia estados e assegura o *ThreadPoolExecutor* para paralelismo.
-
----
-
-## ⚙️ Pré-requisitos e Instalação
-
-1. Clona o repositório e instala as dependências do ecossistema Google e LangGraph:
-   ```bash
-   pip install -r requirements.txt
-   # ou, para desenvolvimento (testes, ruff e pip-audit):
-   pip install -e ".[dev]"
-   pytest -v
-   ```
-
-2. Copia o ficheiro de exemplo `.env.example` para `.env` na raiz do projeto e preenche a chave:
-   ```bash
-   cp .env.example .env
-   ```
-   ```env
-   GEMINI_API_KEY=tua_chave_aqui
-   ```
-   *(Podes gerar a chave no [Google AI Studio](https://aistudio.google.com/))*
-
-3. Configuração do Google Drive:
-   * Acede à [Google Cloud Console](https://console.cloud.google.com/).
-   * Cria credenciais **OAuth 2.0 Client ID** (Desktop App).
-   * Descarrega o ficheiro JSON fornecido, renomeia-o para `credentials.json` e coloca-o na raiz.
-
----
-
-## 🚀 Como Utilizar
-
-1. Copia `config/clients.example.json` para `config/clients.json` (este ficheiro não é versionado) e edita-o com os nomes dos teus clientes e o ID das respetivas pastas do Google Drive (onde estão os clips editados):
-   ```json
-   [
-     {
-       "client_name": "empresa1",
-       "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1"
-     }
-   ]
-   ```
-2. Executa a pipeline no terminal:
-   ```bash
-   python main.py
-   ```
-3. **Na primeira execução**, uma janela do browser abrirá a pedir autorização. O token gerado será guardado em `config/token.json` e não precisarás de fazer login novamente.
-
-### 📝 Estrutura de Pastas Esperada
 ```text
 drive2social-pipeline/
-├── main.py
-├── credentials.json
-├── .env
+├── main.py                     # Orquestração: clientes, threads e resumo final
+├── agent/
+│   └── graph.py                # AgentState (estado partilhado pelos nós)
 ├── config/
-│   ├── settings.py
-│   ├── clients.example.json  # (Exemplo versionado)
-│   ├── clients.json          # (Criado por ti, ignorado pelo git)
-│   └── token.json          # (Gerado automaticamente)
-├── database/
-│   └── processed_videos.json # (Gerado e mantido automaticamente)
-├── outputs/                # Ficheiros TXT armazenados aqui por cliente
+│   ├── settings.py             # Leitura do .env e cliente Gemini
+│   ├── validation.py           # Validação de IDs e proteção contra path traversal
+│   └── clients.example.json    # Exemplo de configuração de clientes
 ├── nodes/
-│   ├── fetch_video.py
-│   ├── generate_description.py
-│   └── deliver_content.py
-└── agent/
-    └── graph.py
+│   ├── fetch_video.py          # Autenticação, listagem paginada e download do Drive
+│   ├── generate_description.py # Análise do vídeo e geração da descrição
+│   └── deliver_content.py      # Gravação, upload, estado e limpeza
+├── tests/                      # 57 testes pytest, só com mocks
+├── docs/ARQUITETURA.md
+├── .github/workflows/ci.yml    # ruff, pytest e pip-audit
+├── pyproject.toml / requirements.txt
+└── .env.example
 ```
+
+Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/processed_videos.json` e `outputs/`.
+
+**Planeado (ainda não existe):** base de dados SQLite com estados por vídeo, CLI, Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
+
+## Instalação e configuração
+
+Requisitos: Python 3.11 ou superior, uma chave da API do Gemini e um projeto no Google Cloud com a Google Drive API ativa.
+
+```bash
+git clone https://github.com/Manuhps/drive2social-pipeline.git
+cd drive2social-pipeline
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"        # ou: pip install -r requirements.txt (só execução)
+
+cp .env.example .env                                  # preencher GEMINI_API_KEY
+cp config/clients.example.json config/clients.json    # preencher clientes e IDs de pastas
+```
+
+Credenciais do Google Drive:
+1. Na Google Cloud Console, cria um **OAuth 2.0 Client ID** do tipo *Desktop App*.
+2. Descarrega o JSON, renomeia para `credentials.json` e coloca-o na raiz do projeto.
+3. Na primeira execução abre-se o browser para autorizar; o token fica em `config/token.json`. Se mudares o scope, apaga este ficheiro e autoriza de novo.
+
+Exemplo de `config/clients.json`:
+
+```json
+[
+  { "client_name": "cliente_exemplo_1", "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1" }
+]
+```
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `python main.py` | Corre a pipeline para todos os clientes |
+| `pytest -v` | Corre os testes (sem chamadas a APIs reais) |
+| `ruff check .` | Lint |
+| `pip-audit -r requirements.txt` | Auditoria de vulnerabilidades nas dependências |
+
+## Variáveis de ambiente
+
+```env
+GEMINI_API_KEY=a_tua_chave_gemini_aqui
+GEMINI_POLL_TIMEOUT_SEC=300
+```
+
+| Variável | Obrigatória | Por defeito | Descrição |
+|---|---|---|---|
+| `GEMINI_API_KEY` | Sim | | Chave da API do Gemini |
+| `GEMINI_POLL_TIMEOUT_SEC` | Não | `300` | Segundos máximos à espera que o Gemini processe um vídeo |
+
+As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker e CI).
+
+## Segurança, privacidade e limitações atuais
+
+**Segurança e privacidade**
+- `.env`, `credentials.json`, `config/token.json` e `config/clients.json` estão no `.gitignore`; só os ficheiros de exemplo são versionados.
+- `config/validation.py` valida os IDs do Drive (`^[A-Za-z0-9_-]+$`) antes de entrarem na query da API e sanitiza o nome do cliente, garantindo que os ficheiros ficam sempre dentro de `outputs/`.
+- Os logs mostram só o tamanho da descrição, não o texto completo.
+- O token OAuth e o ficheiro de estado são protegidos com `threading.Lock`.
+- A CI corre `pip-audit` em cada push e pull request.
+
+**Scope do Google Drive**
+O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e de criar o `.txt` nas mesmas pastas. `drive.readonly` não permite escrever e `drive.file` não vê ficheiros que a app não criou. É um scope amplo, mas o código nunca apaga ficheiros no Drive. Quando a entrega passar a ser feita pelo Postiz (Fase 3), deixa de ser preciso escrever no Drive e o scope pode voltar a `drive.readonly`.
+
+**Limitações atuais**
+- Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
+- O estado é um ficheiro JSON local com a lista de IDs processados; não guarda tentativas, motivo de erro nem estado por plataforma.
+- Logs com `print`, sem níveis nem formato estruturado.
+- Só uma descrição genérica por vídeo; ainda não há versões por plataforma nem validação automática das regras de escrita.
+- A autenticação OAuth *Desktop* não funciona dentro de um contentor sem preparar o token fora dele.
+
+## Roadmap
+
+**Fase 2: engenharia backend**
+- Estado em **SQLite** com máquina de estados por vídeo e plataforma: `discovered -> analyzed -> caption_drafted -> caption_approved -> media_uploaded -> postiz_draft -> scheduled -> published` (ou `error`).
+- Retries com backoff exponencial (`tenacity`) para erros 429 e 5xx.
+- `logging` estruturado.
+- Validação da configuração com **Pydantic**.
+- CLI com `--client`, `--dry-run` e `--retry-failed`.
+- **Docker**.
+
+**Fase 3: IA e integração**
+- Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).
+- Validador de regras de escrita ou *LLM-as-a-Judge* com aresta condicional no LangGraph para regenerar quando falha.
+- Alternância de cenários visuais nas publicações principais.
+- Simulação da janela deslizante de 24 horas antes de agendar (limite de 15 publicações por 24 horas no TikTok).
+- Integração opcional com o **Postiz**, só em modo rascunho.
+
+## Licença
+
+[MIT](LICENSE)
