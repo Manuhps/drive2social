@@ -1,0 +1,126 @@
+# Arquitetura
+
+Este documento descreve a arquitetura atual do Drive2Social Pipeline e a arquitetura alvo das Fases 2 e 3.
+
+## 1. Visão geral
+
+```mermaid
+sequenceDiagram
+    participant M as main.py
+    participant D as Google Drive
+    participant G as Gemini
+    M->>D: listar MP4 da pasta (paginado)
+    M->>M: filtrar IDs já processados (máx. 5)
+    par até 5 threads
+        M->>D: fetch_video (download)
+        M->>G: generate_description (upload, polling, geração)
+        M->>D: deliver_content (upload do .txt)
+    end
+    M->>M: resumo de sucessos e falhas
+```
+
+O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado uma vez por vídeo. É um fluxo linear de três nós; a decisão de entregar ou não é tomada dentro de `deliver_content` com base no campo `error`.
+
+## 2. Estado do agente (`agent/graph.py`)
+
+| Campo | Preenchido por | Significado |
+|---|---|---|
+| `client_name` | `main.py` | Nome do cliente (da configuração) |
+| `drive_folder_id` | `main.py` | Pasta do Drive do cliente |
+| `video_file_id` / `original_filename` | `main.py` | Vídeo a processar |
+| `video_path` | `fetch_video` | Caminho do MP4 temporário local |
+| `final_description` | `generate_description` | Descrição gerada (nunca contém mensagens de erro) |
+| `error` | qualquer nó | Motivo da falha; se existir, o vídeo não é marcado como processado |
+
+## 3. Contratos dos nós
+
+**`fetch_video_node`** (`nodes/fetch_video.py`)
+- Entrada: `video_file_id`, `original_filename`, `client_name`.
+- Valida o ID, descarrega para `temp_<cliente>_<id>.mp4`.
+- Saída: `video_path`, ou `error` (e apaga o ficheiro parcial).
+
+**`generate_description_node`** (`nodes/generate_description.py`)
+- Se já existir `error`, não faz nada (não gasta chamadas à API).
+- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, gera a descrição com até 3 tentativas em `ServerError`.
+- Apaga sempre o ficheiro remoto num `finally`.
+- Saída: `final_description`, ou `error` (timeout, falha de processamento, resposta vazia, servidor indisponível).
+
+**`deliver_content_node`** (`nodes/deliver_content.py`)
+- Com `error` ou descrição vazia: não grava, não envia, não marca.
+- Sem erro: grava `outputs/<cliente_seguro>/<nome>.txt`, envia `<nome>_descricao.txt` para a pasta do cliente e só depois regista o ID em `database/processed_videos.json`.
+- Uma falha no upload devolve `error` e o vídeo não fica marcado.
+- Remove sempre o MP4 temporário num `finally`.
+
+## 4. Concorrência
+
+- `ThreadPoolExecutor` com 5 workers por cliente; os clientes são processados em sequência com uma pausa de 5 segundos entre eles.
+- `_token_lock` (`nodes/fetch_video.py`) protege a leitura, renovação e gravação de `config/token.json`, para que várias threads não renovem nem escrevam o token ao mesmo tempo.
+- O objeto de serviço do Drive é criado por chamada, porque não é seguro partilhá-lo entre threads.
+- `db_lock` (`nodes/deliver_content.py`) protege a leitura e escrita de `processed_videos.json`.
+- Os ficheiros temporários incluem o ID do vídeo, por isso não colidem.
+
+## 5. Idempotência e erros
+
+- Um vídeo só entra em `processed_videos.json` depois de a descrição ser gravada e enviada com sucesso.
+- Qualquer falha deixa o vídeo pendente e ele volta a ser tentado na execução seguinte.
+- Limitação: se o upload do `.txt` correr bem mas a gravação do estado falhar, a próxima execução gera e envia uma segunda descrição. A Fase 2 resolve isto com estados explícitos em SQLite.
+- `main.py` conta como falha qualquer resultado com `error` e mostra o resumo por cliente e total.
+
+## 6. Fronteiras de segurança (`config/validation.py`)
+
+| Função | Proteção |
+|---|---|
+| `validar_drive_folder_id` | Só aceita `^[A-Za-z0-9_-]+$`; impede injeção na query `'<id>' in parents` e caminhos no nome do ficheiro temporário |
+| `nome_cliente_seguro` | Remove caracteres de controlo, separadores e pontos; rejeita nomes vazios |
+| `caminho_dentro_de` | Resolve o caminho real e rejeita qualquer destino fora da pasta base |
+
+A configuração de cada cliente é validada em `main.py` antes de qualquer chamada externa.
+
+## 7. Scope OAuth do Google Drive
+
+| Scope | Lê MP4 carregados à mão | Cria `.txt` em pastas existentes |
+|---|---|---|
+| `drive.readonly` | Sim | Não |
+| `drive.file` | Não | Só em ficheiros ou pastas que a app criou ou abriu |
+| `drive` (atual) | Sim | Sim |
+
+O scope atual é o mais amplo, mas o código só lista, descarrega e cria ficheiros. Quando a entrega deixar de escrever no Drive (Fase 3, via Postiz), o scope volta a `drive.readonly`. Mudar o scope obriga a apagar `config/token.json` e autorizar de novo.
+
+## 8. Arquitetura alvo (Fases 2 e 3)
+
+### Porquê SQLite local
+A API pública do Postiz (`GET /public/v1/posts`) devolve datas e estados das publicações (`DRAFT`, `QUEUE`, `PUBLISHED`, `ERROR`), mas não devolve os anexos de vídeo. Para saber que vídeo do Drive corresponde a que publicação, e evitar duplicados, a pipeline precisa do seu próprio registo.
+
+### Modelo de dados proposto
+
+| Tabela | Campos principais |
+|---|---|
+| `videos` | `video_id`, `client`, `file_name`, `hash`, `scenario`, `state`, `attempts`, `last_error` |
+| `posts` | `video_id`, `platform`, `caption`, `media_url`, `postiz_post_id`, `publish_date`, `state` |
+
+### Máquina de estados
+
+```mermaid
+stateDiagram-v2
+    [*] --> discovered
+    discovered --> analyzed
+    analyzed --> caption_drafted
+    caption_drafted --> caption_approved
+    caption_approved --> media_uploaded
+    media_uploaded --> postiz_draft
+    postiz_draft --> scheduled
+    scheduled --> published
+    discovered --> error
+    analyzed --> error
+    caption_drafted --> error
+    media_uploaded --> error
+    postiz_draft --> error
+    error --> discovered: retry
+```
+
+### Evolução do grafo
+- Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).
+- Nó validador das regras de escrita, com aresta condicional para regenerar com feedback quando falha.
+- Ordenação das publicações principais por cenário visual, para não saírem seguidas no mesmo cenário.
+- Simulação da janela deslizante de 24 horas antes de agendar (máximo de 15 publicações no TikTok).
+- Criação de publicações no Postiz só em modo rascunho, com verificação do estado real depois de criar e deduplicação contra o registo local.
