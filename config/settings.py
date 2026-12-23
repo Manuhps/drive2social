@@ -8,6 +8,26 @@ load_dotenv()
 
 api_key = os.getenv("GEMINI_API_KEY")
 
+
+def _ler_inteiro_positivo(nome: str, valor_por_defeito: int) -> int:
+    """
+    Lê uma variável de ambiente inteira e positiva.
+    Se estiver vazia ou inválida, usa o valor por defeito em vez de rebentar no arranque.
+    """
+    bruto = os.getenv(nome)
+    if not bruto:
+        return valor_por_defeito
+    try:
+        valor = int(bruto)
+        return valor if valor > 0 else valor_por_defeito
+    except ValueError:
+        print(f"⚠️ Aviso: {nome}='{bruto}' não é um número válido. A usar {valor_por_defeito}.")
+        return valor_por_defeito
+
+
+# Tempo máximo (segundos) à espera que o Gemini termine de processar um vídeo carregado
+GEMINI_POLL_TIMEOUT_SEC = _ler_inteiro_positivo("GEMINI_POLL_TIMEOUT_SEC", 300)
+
 try:
     if api_key:
         gemini_client = genai.Client(api_key=api_key)

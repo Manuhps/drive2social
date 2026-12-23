@@ -9,3 +9,5 @@ class AgentState(TypedDict):
     video_file_id: Optional[str]
     original_filename: Optional[str]
     final_description: Optional[str]
+    # Mensagem de erro do nó que falhou; se estiver preenchida, o vídeo não é dado como processado
+    error: Optional[str]
