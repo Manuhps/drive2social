@@ -42,7 +42,10 @@ A pipeline assenta em **LangGraph** (orquestração de agentes) e flui em quatro
    pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib google-genai langgraph python-dotenv
    ```
 
-2. Cria um ficheiro `.env` na raiz do projeto:
+2. Copia o ficheiro de exemplo `.env.example` para `.env` na raiz do projeto e preenche a chave:
+   ```bash
+   cp .env.example .env
+   ```
    ```env
    GEMINI_API_KEY=tua_chave_aqui
    ```
@@ -57,12 +60,12 @@ A pipeline assenta em **LangGraph** (orquestração de agentes) e flui em quatro
 
 ## 🚀 Como Utilizar
 
-1. Edita o ficheiro `config/clients.json` com os nomes dos teus clientes e o ID das respetivas pastas do Google Drive (onde estão os clips editados):
+1. Copia `config/clients.example.json` para `config/clients.json` (este ficheiro não é versionado) e edita-o com os nomes dos teus clientes e o ID das respetivas pastas do Google Drive (onde estão os clips editados):
    ```json
    [
      {
        "client_name": "empresa1",
-       "drive_folder_id": "1KmkNM__..."
+       "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1"
      }
    ]
    ```
@@ -80,7 +83,8 @@ drive2social-pipeline/
 ├── .env
 ├── config/
 │   ├── settings.py
-│   ├── clients.json
+│   ├── clients.example.json  # (Exemplo versionado)
+│   ├── clients.json          # (Criado por ti, ignorado pelo git)
 │   └── token.json          # (Gerado automaticamente)
 ├── database/
 │   └── processed_videos.json # (Gerado e mantido automaticamente)

@@ -18,6 +18,15 @@ def main():
     
     # 1. Carregar configuração de clientes
     clients_file_path = os.path.join(os.path.dirname(__file__), "config", "clients.json")
+    # O ficheiro real não é versionado (contém IDs de pastas do Drive);
+    # se não existir, explicar como criá-lo a partir do ficheiro de exemplo
+    if not os.path.exists(clients_file_path):
+        print(
+            "❌ Ficheiro config/clients.json não encontrado.\n"
+            "   Copia config/clients.example.json para config/clients.json\n"
+            "   e preenche com os nomes dos teus clientes e os IDs das tuas pastas do Google Drive."
+        )
+        return
     try:
         with open(clients_file_path, "r", encoding="utf-8") as f:
             clients = json.load(f)
