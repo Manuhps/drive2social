@@ -1,4 +1,3 @@
-import json
 from unittest import mock
 
 import pytest
@@ -7,9 +6,8 @@ import nodes.deliver_content as D
 
 
 @pytest.fixture
-def ambiente(tmp_path, monkeypatch):
-    """Redireciona a base de dados e os outputs para uma pasta temporária e cria um MP4 falso."""
-    monkeypatch.setattr(D, "DATABASE_FILE", str(tmp_path / "db" / "processed_videos.json"))
+def ambiente(tmp_path, monkeypatch, db_isolada):
+    """Redireciona os outputs para uma pasta temporária e cria um MP4 falso (a BD já é isolada)."""
     monkeypatch.setattr(D, "OUTPUTS_DIR", str(tmp_path / "outputs"))
     video = tmp_path / "temp.mp4"
     video.write_bytes(b"x")
@@ -18,44 +16,63 @@ def ambiente(tmp_path, monkeypatch):
         "video_file_id": "vid_1", "original_filename": "clip.mp4",
         "final_description": "Texto final.", "error": None,
     }
-    return tmp_path, video, estado
+    return tmp_path, video, estado, db_isolada
 
 
 @pytest.mark.parametrize("alteracao", [{"error": "falhou"}, {"final_description": ""}, {"final_description": None}])
-def test_erro_ou_vazio_nao_entrega_nem_marca(ambiente, alteracao):
-    tmp_path, video, estado = ambiente
+def test_erro_ou_vazio_nao_entrega_e_regista_erro(ambiente, alteracao):
+    tmp_path, video, estado, db = ambiente
     with mock.patch.object(D, "_upload_txt_to_drive") as upload:
         resultado = D.deliver_content_node({**estado, **alteracao})
     assert resultado.get("error")
     upload.assert_not_called()
     assert not (tmp_path / "outputs").exists()
-    assert not (tmp_path / "db").exists()
+    # Fica em "error" (não processado), com 1 tentativa e o motivo guardado
+    registo = db.get_video("vid_1")
+    assert registo["state"] == "error" and registo["attempts"] == 1 and registo["last_error"]
+    assert not db.is_processed("vid_1")
     # O MP4 temporário é removido mesmo com erro
     assert not video.exists()
 
 
 def test_sucesso_grava_envia_marca_e_limpa(ambiente):
-    tmp_path, video, estado = ambiente
-    with mock.patch.object(D, "_upload_txt_to_drive") as upload:
+    tmp_path, video, estado, db = ambiente
+    with mock.patch.object(D, "_upload_txt_to_drive", return_value="txt_123") as upload:
         assert D.deliver_content_node(estado) == {}
     txt = tmp_path / "outputs" / "Cliente_Um" / "clip.txt"
     assert txt.read_text(encoding="utf-8") == "Texto final."
     upload.assert_called_once_with("pasta_1", "Cliente Um", "clip", "Texto final.")
-    assert json.loads((tmp_path / "db" / "processed_videos.json").read_text()) == ["vid_1"]
+    registo = db.get_video("vid_1")
+    assert registo["state"] == "caption_drafted"
+    assert registo["caption_text"] == "Texto final."
+    assert registo["drive_txt_id"] == "txt_123"
+    assert registo["local_output_path"] == str(txt.resolve())
+    assert db.is_processed("vid_1")
     assert not video.exists()
 
 
-def test_falha_no_upload_nao_marca(ambiente):
-    tmp_path, video, estado = ambiente
+def test_falha_no_upload_regista_erro(ambiente):
+    _tmp, video, estado, db = ambiente
     with mock.patch.object(D, "_upload_txt_to_drive", side_effect=RuntimeError("403")):
         resultado = D.deliver_content_node(estado)
     assert "403" in resultado["error"]
-    assert not (tmp_path / "db").exists()
+    assert db.get_video("vid_1")["state"] == "error"
+    assert "403" in db.get_video("vid_1")["last_error"]
     assert not video.exists()
 
 
+def test_erro_depois_sucesso_limpa_last_error(ambiente):
+    _tmp, _video, estado, db = ambiente
+    with mock.patch.object(D, "_upload_txt_to_drive", side_effect=RuntimeError("403")):
+        D.deliver_content_node(estado)
+    with mock.patch.object(D, "_upload_txt_to_drive", return_value="txt_1"):
+        D.deliver_content_node(estado)
+    registo = db.get_video("vid_1")
+    assert registo["state"] == "caption_drafted" and registo["last_error"] is None and registo["attempts"] == 1
+
+
 def test_nome_cliente_malicioso_fica_dentro_de_outputs(ambiente):
-    tmp_path, _video, estado = ambiente
+    tmp_path, _video, estado, _db = ambiente
     with mock.patch.object(D, "_upload_txt_to_drive"):
         D.deliver_content_node({**estado, "client_name": "../../evil"})
     assert not (tmp_path.parent / "evil").exists()
@@ -63,12 +80,6 @@ def test_nome_cliente_malicioso_fica_dentro_de_outputs(ambiente):
 
 
 def test_skip_sem_videos_novos(ambiente):
-    _tmp, _video, estado = ambiente
+    _tmp, _video, estado, db = ambiente
     assert D.deliver_content_node({**estado, "video_path": "SKIP_NO_NEW_VIDEOS"}) == {}
-
-
-def test_base_de_dados_sem_duplicados(ambiente):
-    tmp_path, _video, _estado = ambiente
-    D._save_to_processed_database("x")
-    D._save_to_processed_database("x")
-    assert json.loads((tmp_path / "db" / "processed_videos.json").read_text()) == ["x"]
+    assert db.get_video("vid_1") is None

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml)
 
-Pipeline em Python, orquestrada com **LangGraph**, que percorre pastas de clientes no **Google Drive**, envia cada vídeo MP4 novo para o **Gemini** (análise multimodal de imagem e áudio) e gera uma descrição curta em português de Portugal pronta a rever e publicar. Corre em lote (execução manual), processa até 5 vídeos em paralelo por cliente, guarda o estado dos vídeos já tratados para não os repetir e tem testes automáticos com mocks e CI no GitHub Actions.
+Pipeline em Python, orquestrada com **LangGraph**, que percorre pastas de clientes no **Google Drive**, envia cada vídeo MP4 novo para o **Gemini** (análise multimodal de imagem e áudio) e gera uma descrição curta em português de Portugal pronta a rever e publicar. Corre em lote (execução manual), processa até 5 vídeos em paralelo por cliente, guarda o estado de cada vídeo numa base de dados SQLite (com tentativas e motivo de erro) para não repetir os já tratados e voltar a tentar os que falharam e tem testes automáticos com mocks e CI no GitHub Actions.
 
 > Projeto de portfólio de backend e IA aplicada. A descrição gerada é um rascunho: deve ser revista antes de publicar.
 
@@ -52,16 +52,18 @@ drive2social-pipeline/
 │   ├── fetch_video.py          # Autenticação, listagem paginada e download do Drive
 │   ├── generate_description.py # Análise do vídeo e geração da descrição
 │   └── deliver_content.py      # Gravação, upload, estado e limpeza
-├── tests/                      # 57 testes pytest, só com mocks
+├── storage/
+│   └── db.py                   # SQLite: esquema, máquina de estados e migração do JSON antigo
+├── tests/                      # 76 testes pytest, só com mocks e SQLite temporário
 ├── docs/ARQUITETURA.md
 ├── .github/workflows/ci.yml    # ruff, pytest e pip-audit
 ├── pyproject.toml / requirements.txt
 └── .env.example
 ```
 
-Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/processed_videos.json` e `outputs/`.
+Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/` (base de dados SQLite e o antigo `processed_videos.json`, se existir) e `outputs/`.
 
-**Planeado (ainda não existe):** base de dados SQLite com estados por vídeo, CLI, Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
+**Planeado (ainda não existe):** logging estruturado, retries com backoff, CLI, Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
 
 ## Instalação e configuração
 
@@ -105,12 +107,14 @@ Exemplo de `config/clients.json`:
 ```env
 GEMINI_API_KEY=a_tua_chave_gemini_aqui
 GEMINI_POLL_TIMEOUT_SEC=300
+SQLITE_DB_PATH=database/drive2social.db
 ```
 
 | Variável | Obrigatória | Por defeito | Descrição |
 |---|---|---|---|
 | `GEMINI_API_KEY` | Sim | | Chave da API do Gemini |
 | `GEMINI_POLL_TIMEOUT_SEC` | Não | `300` | Segundos máximos à espera que o Gemini processe um vídeo |
+| `SQLITE_DB_PATH` | Não | `database/drive2social.db` | Caminho da base de dados SQLite |
 
 As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker e CI).
 
@@ -120,7 +124,7 @@ As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker 
 - `.env`, `credentials.json`, `config/token.json` e `config/clients.json` estão no `.gitignore`; só os ficheiros de exemplo são versionados.
 - `config/validation.py` valida os IDs do Drive (`^[A-Za-z0-9_-]+$`) antes de entrarem na query da API e sanitiza o nome do cliente, garantindo que os ficheiros ficam sempre dentro de `outputs/`.
 - Os logs mostram só o tamanho da descrição, não o texto completo.
-- O token OAuth e o ficheiro de estado são protegidos com `threading.Lock`.
+- O token OAuth e a base de dados são protegidos com `threading.Lock`; todas as queries SQL são parametrizadas.
 - A CI corre `pip-audit` em cada push e pull request.
 
 **Scope do Google Drive**
@@ -128,7 +132,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 
 **Limitações atuais**
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
-- O estado é um ficheiro JSON local com a lista de IDs processados; não guarda tentativas, motivo de erro nem estado por plataforma.
+- A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
 - Logs com `print`, sem níveis nem formato estruturado.
 - Só uma descrição genérica por vídeo; ainda não há versões por plataforma nem validação automática das regras de escrita.
 - A autenticação OAuth *Desktop* não funciona dentro de um contentor sem preparar o token fora dele.
@@ -136,7 +140,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 ## Roadmap
 
 **Fase 2: engenharia backend**
-- Estado em **SQLite** com máquina de estados por vídeo e plataforma: `discovered -> analyzed -> caption_drafted -> caption_approved -> media_uploaded -> postiz_draft -> scheduled -> published` (ou `error`).
+- ~~Estado em **SQLite** com máquina de estados por vídeo e plataforma~~ (feito: `storage/db.py`, com migração automática do JSON antigo). Estados: `discovered -> analyzed -> caption_drafted -> caption_approved -> media_uploaded -> postiz_draft -> scheduled -> published` (ou `error` / `excluded`).
 - Retries com backoff exponencial (`tenacity`) para erros 429 e 5xx.
 - `logging` estruturado.
 - Validação da configuração com **Pydantic**.

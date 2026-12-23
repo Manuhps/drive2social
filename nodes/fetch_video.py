@@ -1,15 +1,14 @@
 import io
-import json
 import os
 import threading
 
 from agent.graph import AgentState
 from config.validation import nome_cliente_seguro, validar_drive_folder_id
+from storage import db
 
-# Ficheiros de autenticação OAuth2 e base de dados de memória
+# Ficheiros de autenticação OAuth2
 CREDENTIALS_FILE = os.path.join(os.path.dirname(__file__), '..', 'credentials.json')
 TOKEN_FILE = os.path.join(os.path.dirname(__file__), '..', 'config', 'token.json')
-DATABASE_FILE = os.path.join(os.path.dirname(__file__), '..', 'database', 'processed_videos.json')
 
 # Scope do Google Drive.
 # - "drive.readonly" só permite ler: o upload do .txt para a pasta do cliente falhava (403).
@@ -64,23 +63,6 @@ def _get_drive_service():
     return build('drive', 'v3', credentials=creds)
 
 
-def _load_processed_videos() -> list:
-    """
-    Carrega a lista de IDs de vídeos já processados.
-    """
-    if not os.path.exists(DATABASE_FILE):
-        os.makedirs(os.path.dirname(DATABASE_FILE), exist_ok=True)
-        with open(DATABASE_FILE, 'w', encoding='utf-8') as f:
-            json.dump([], f)
-        return []
-
-    try:
-        with open(DATABASE_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return []
-
-
 def _list_all_mp4(service, drive_folder_id: str) -> list:
     """
     Lista todos os MP4 da pasta, percorrendo todas as páginas com nextPageToken
@@ -116,7 +98,8 @@ def get_unprocessed_videos_list(client_name: str, drive_folder_id: str, limit: i
     except Exception as e:
         raise ConnectionError(f"Erro ao ligar ao Google Drive: {str(e)}") from e
 
-    processed_ids = set(_load_processed_videos())
+    # IDs já tratados vêm da base de dados SQLite (vídeos em erro voltam a ser tentados)
+    processed_ids = db.get_processed_ids()
 
     try:
         files = _list_all_mp4(service, drive_folder_id)
@@ -153,6 +136,8 @@ def fetch_video_node(state: AgentState) -> dict:
 
         # O ID também é usado no nome do ficheiro local, por isso tem de ser seguro
         validar_drive_folder_id(file_id)
+        # Registar o vídeo na base de dados antes do download (mantém tentativas e erros anteriores)
+        db.record_discovered(file_id, client_name, file_name, drive_folder_id)
         print(f"\n[fetch_video_node] [{client_name}] 📄 A iniciar download do vídeo: {file_name}")
         service = _get_drive_service()
     except Exception as e:
