@@ -18,3 +18,10 @@ def db_isolada(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "_db_path", None)
     db.init_db(str(tmp_path / "teste.db"))
     return db
+
+
+@pytest.fixture(autouse=True)
+def sem_esperas(monkeypatch):
+    """Os retries não dormem de verdade nos testes."""
+    from utils import retry
+    monkeypatch.setattr(retry, "dormir", lambda _segundos: None)

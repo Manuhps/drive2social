@@ -1,10 +1,13 @@
 [
   {
-    "client_name": "cliente_exemplo_1",
-    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1"
+    "name": "cliente_exemplo_1",
+    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1",
+    "prompt_context": "Loja de café de especialidade; tom próximo e informal.",
+    "active": true,
+    "max_videos_per_run": 5
   },
   {
-    "client_name": "cliente_exemplo_2",
+    "name": "cliente_exemplo_2",
     "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_2"
   }
 ]

@@ -1,10 +1,14 @@
 import io
+import logging
 import os
 import threading
 
 from agent.graph import AgentState
 from config.validation import nome_cliente_seguro, validar_drive_folder_id
 from storage import db
+from utils.retry import executar_com_retry
+
+logger = logging.getLogger(__name__)
 
 # Ficheiros de autenticação OAuth2
 CREDENTIALS_FILE = os.path.join(os.path.dirname(__file__), '..', 'credentials.json')
@@ -43,7 +47,7 @@ def _get_drive_service():
 
         if not creds or not creds.valid:
             if creds and creds.expired and creds.refresh_token:
-                print("[auth] 🔄 A renovar token de autenticação...")
+                logger.info("A renovar token de autenticação do Google Drive", extra={"stage": "auth"})
                 creds.refresh(Request())
             else:
                 if not os.path.exists(CREDENTIALS_FILE):
@@ -51,13 +55,13 @@ def _get_drive_service():
                         f"❌ Ficheiro 'credentials.json' não encontrado na raiz do projeto.\n"
                         f"   Caminho esperado: {os.path.abspath(CREDENTIALS_FILE)}"
                     )
-                print("[auth] 🔐 A abrir o browser para autenticação do Google Drive...")
+                logger.info("A abrir o browser para autenticação do Google Drive", extra={"stage": "auth"})
                 flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
                 creds = flow.run_local_server(port=0)
 
             with open(TOKEN_FILE, 'w') as token:
                 token.write(creds.to_json())
-            print("[auth] ✅ Token guardado com sucesso!")
+            logger.info("Token guardado", extra={"stage": "auth"})
 
     # O objeto do serviço é criado por chamada (não é seguro partilhá-lo entre threads)
     return build('drive', 'v3', credentials=creds)
@@ -73,13 +77,15 @@ def _list_all_mp4(service, drive_folder_id: str) -> list:
     files = []
     page_token = None
     while True:
-        results = service.files().list(
+        pedido = service.files().list(
             q=query,
             orderBy='createdTime asc',
             pageSize=100,
             pageToken=page_token,
             fields='nextPageToken, files(id, name, createdTime, size)'
-        ).execute()
+        )
+        # Cada página é pedida com retries em falhas transitórias (429, 5xx, rede)
+        results = executar_com_retry(pedido.execute, operacao="drive_list")
         files.extend(results.get('files', []))
         page_token = results.get('nextPageToken')
         if not page_token:
@@ -129,7 +135,7 @@ def fetch_video_node(state: AgentState) -> dict:
             # Fallback (execução sem multithreading)
             unprocessed_list = get_unprocessed_videos_list(client_name, drive_folder_id, limit=1)
             if not unprocessed_list:
-                print(f"[fetch_video_node] 📭 Sem vídeos novos para o cliente '{client_name}'.")
+                logger.info("Sem vídeos novos", extra={"client": client_name, "stage": "fetch"})
                 return {"video_path": "SKIP_NO_NEW_VIDEOS", "video_file_id": None, "original_filename": None}
             file_id = unprocessed_list[0].get('id')
             file_name = unprocessed_list[0].get('name', 'video.mp4')
@@ -138,7 +144,7 @@ def fetch_video_node(state: AgentState) -> dict:
         validar_drive_folder_id(file_id)
         # Registar o vídeo na base de dados antes do download (mantém tentativas e erros anteriores)
         db.record_discovered(file_id, client_name, file_name, drive_folder_id)
-        print(f"\n[fetch_video_node] [{client_name}] 📄 A iniciar download do vídeo: {file_name}")
+        logger.info("A iniciar download de %s", file_name, extra={"client": client_name, "video_id": file_id, "stage": "fetch"})
         service = _get_drive_service()
     except Exception as e:
         return {"error": f"Falha a preparar o download: {e}"}
@@ -154,7 +160,11 @@ def fetch_video_node(state: AgentState) -> dict:
             downloader = MediaIoBaseDownload(fh, request)
             done = False
             while not done:
-                _status, done = downloader.next_chunk()
+                # Cada bloco é pedido com retries em falhas transitórias
+                _status, done = executar_com_retry(
+                    downloader.next_chunk, operacao="drive_download",
+                    contexto={"client": client_name, "video_id": file_id},
+                )
     except Exception as e:
         if os.path.exists(local_filename):
             os.remove(local_filename)
@@ -162,7 +172,8 @@ def fetch_video_node(state: AgentState) -> dict:
                 "video_file_id": file_id, "original_filename": file_name}
 
     final_size_mb = os.path.getsize(local_filename) / (1024 * 1024)
-    print(f"[fetch_video_node] [{client_name}] ✅ Download concluído: {file_name} ({final_size_mb:.1f} MB)")
+    logger.info("Download concluído: %s (%.1f MB)", file_name, final_size_mb,
+                extra={"client": client_name, "video_id": file_id, "stage": "fetch"})
 
     return {
         "video_path": local_filename,

@@ -41,7 +41,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 
 **`generate_description_node`** (`nodes/generate_description.py`)
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
-- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, gera a descrição com até 3 tentativas em `ServerError`.
+- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, gera a descrição com retries em falhas transitórias (ver secção 5). Se o cliente tiver `prompt_context`, é acrescentado às instruções de sistema.
 - Apaga sempre o ficheiro remoto num `finally`.
 - Saída: `final_description`, ou `error` (timeout, falha de processamento, resposta vazia, servidor indisponível).
 
@@ -69,7 +69,23 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - Limitação: se o upload do `.txt` correr bem mas a gravação do estado falhar, a próxima execução gera e envia uma segunda descrição. Para fechar este caso será preciso um estado intermédio antes do upload (por exemplo, gravar o ID do `.txt` e verificar se já existe no Drive).
 - `main.py` conta como falha qualquer resultado com `error` e mostra o resumo por cliente e total.
 
-## 6. Fronteiras de segurança (`config/validation.py`)
+### Retries com backoff (`utils/retry.py`)
+- Todas as chamadas ao Drive (listagem, download por blocos, upload) e ao Gemini (upload, polling, geração) passam por `executar_com_retry`.
+- Repete: HTTP 408, 429 e 5xx, `ConnectionError`, `TimeoutError` e `OSError`. Até 4 tentativas, com esperas de 1, 2, 4 segundos (máximo 30).
+- Não repete: restantes 4xx (400, 401, 403, 404), `ValueError`, `FileNotFoundError` e `PermissionError`.
+- Cada nova tentativa fica registada com `stage`, `attempt` e `error`.
+
+### Logging estruturado (`utils/logging_config.py`)
+- `LOG_FORMAT=text` ou `json`; `LOG_LEVEL` de `DEBUG` a `ERROR`. As flags `--log-format` e `--log-level` sobrepõem.
+- Campos de contexto: `client`, `video_id`, `stage`, `attempt`, `error`.
+- `FiltroSegredos` mascara o valor de `GEMINI_API_KEY`, chaves `AIza...`, tokens `ya29.`, refresh tokens `1//` e campos `token`, `refresh_token` e `client_secret`.
+
+### CLI (`main.py`)
+- `--dry-run` não cria nem altera a base de dados, não descarrega, não chama o Gemini e não envia nada. Precisa de credenciais do Drive para listar.
+- `--retry-failed` usa os vídeos em `error` no SQLite (não lista o Drive) e corre o grafo normal para cada um.
+- `--stats` só lê o SQLite.
+
+## 6. Fronteiras de segurança (`config/validation.py` e `config/schemas.py`)
 
 | Função | Proteção |
 |---|---|
@@ -77,7 +93,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 | `nome_cliente_seguro` | Remove caracteres de controlo, separadores e pontos; rejeita nomes vazios |
 | `caminho_dentro_de` | Resolve o caminho real e rejeita qualquer destino fora da pasta base |
 
-A configuração de cada cliente é validada em `main.py` antes de qualquer chamada externa.
+O `config/clients.json` é validado com Pydantic v2 (`ClientConfig`) no arranque, antes de qualquer chamada externa: campos desconhecidos são rejeitados, os nomes têm de ser únicos e os IDs passam pelas mesmas regras de `config/validation.py`.
 
 ## 7. Scope OAuth do Google Drive
 

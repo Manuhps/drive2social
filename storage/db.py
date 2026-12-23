@@ -8,11 +8,14 @@ Regras deste módulo:
 - Modo WAL e chaves estrangeiras ativas em todas as ligações.
 """
 import json
+import logging
 import os
 import sqlite3
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 
 class VideoState:
@@ -141,7 +144,7 @@ def migrate_from_legacy_json(json_path: str) -> int:
         with open(json_path, "r", encoding="utf-8") as f:
             ids = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"⚠️ Não foi possível ler o JSON antigo '{json_path}': {e}")
+        logger.warning("Não foi possível ler o JSON antigo %s: %s", json_path, e, extra={"stage": "migracao"})
         return 0
     if not isinstance(ids, list):
         return 0
@@ -250,3 +253,20 @@ def get_stats(client_name: str | None = None) -> dict:
         params.append(client_name)
     with _ligacao() as conn:
         return {r["state"]: r["total"] for r in conn.execute(query + " GROUP BY state", params).fetchall()}
+
+
+def get_stats_by_client() -> dict:
+    """Número de vídeos por cliente e por estado: {cliente: {estado: total}}."""
+    with _ligacao() as conn:
+        linhas = conn.execute(
+            "SELECT client_name, state, COUNT(*) AS total FROM videos GROUP BY client_name, state ORDER BY client_name, state"
+        ).fetchall()
+    resultado: dict = {}
+    for r in linhas:
+        resultado.setdefault(r["client_name"], {})[r["state"]] = r["total"]
+    return resultado
+
+
+def db_exists() -> bool:
+    """True se o ficheiro da base de dados já existir (usado no --dry-run para não criar nada)."""
+    return os.path.exists(_caminho())

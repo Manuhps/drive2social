@@ -1,45 +1,65 @@
 import json
+import logging
 from unittest import mock
+
+import pytest
 
 import main
 
 
-def test_load_clients_ficheiro_em_falta(tmp_path, capsys):
-    assert main.load_clients(str(tmp_path / "nao_existe.json")) is None
-    assert "clients.example.json" in capsys.readouterr().out
+@pytest.fixture
+def clientes(tmp_path, monkeypatch):
+    """Cria um clients.json temporário e aponta o main.py para ele."""
+    def _criar(lista):
+        caminho = tmp_path / "clients.json"
+        caminho.write_text(json.dumps(lista), encoding="utf-8")
+        monkeypatch.setattr(main, "CLIENTS_FILE", str(caminho))
+    monkeypatch.setattr(main, "LEGACY_JSON_PATH", str(tmp_path / "nao_existe.json"))
+    monkeypatch.setattr(main, "COOLDOWN_BETWEEN_CLIENTS", 0)
+    yield _criar
+    logging.getLogger().handlers.clear()
 
 
-def test_load_clients_json_invalido(tmp_path, capsys):
-    ficheiro = tmp_path / "clients.json"
-    ficheiro.write_text("{ invalido")
-    assert main.load_clients(str(ficheiro)) is None
-    assert "Erro ao ler" in capsys.readouterr().out
-
-
-def test_load_clients_valido(tmp_path):
-    ficheiro = tmp_path / "clients.json"
-    ficheiro.write_text(json.dumps([{"client_name": "a", "drive_folder_id": "b"}]))
-    assert main.load_clients(str(ficheiro)) == [{"client_name": "a", "drive_folder_id": "b"}]
-
-
-def test_contagem_de_sucessos_e_falhas(capsys):
-    # Um vídeo corre bem e outro devolve "error": tem de contar 1 sucesso e 1 falha
+def _app_falsa():
+    """App LangGraph falsa: o vídeo "v2" falha, os outros correm bem."""
     app = mock.MagicMock()
     app.invoke.side_effect = lambda estado: (
         {**estado, "error": "falhou"} if estado["video_file_id"] == "v2" else {**estado, "final_description": "ok"}
     )
-    clientes = [
-        {"client_name": "c1", "drive_folder_id": "pasta_1"},
-        {"client_name": "c2", "drive_folder_id": "' or '1'='1"},  # configuração inválida
-    ]
-    with mock.patch.object(main, "load_clients", return_value=clientes), \
-         mock.patch.object(main, "build_app", return_value=app), \
-         mock.patch.object(main, "COOLDOWN_BETWEEN_CLIENTS", 0), \
-         mock.patch.object(main, "LEGACY_JSON_PATH", "/nao/existe.json"), \
-         mock.patch.object(main, "get_unprocessed_videos_list", return_value=[{"id": "v1", "name": "a"}, {"id": "v2", "name": "b"}]):
-        main.main()
-    saida = capsys.readouterr().out
-    assert "✅ 1 sucesso(s) | ❌ 2 falha(s)" in saida
+    return app
+
+
+def test_contagem_de_sucessos_e_falhas(clientes, caplog):
+    clientes([{"name": "c1", "drive_folder_id": "pasta_1"}, {"name": "c2", "drive_folder_id": "pasta_2"}])
+    lista = mock.Mock(side_effect=[[{"id": "v1", "name": "a"}, {"id": "v2", "name": "b"}], RuntimeError("Drive em baixo")])
+    with mock.patch.object(main, "build_app", return_value=_app_falsa()), \
+         mock.patch.object(main, "get_unprocessed_videos_list", lista), caplog.at_level("INFO"):
+        codigo = main.main([])
+    assert codigo == main.SAIDA_FALHAS
+    assert "Pipeline concluída: 1 sucesso(s), 2 falha(s)" in caplog.text
+
+
+def test_todos_com_sucesso_devolve_zero(clientes):
+    clientes([{"name": "c1", "drive_folder_id": "pasta_1"}])
+    with mock.patch.object(main, "build_app", return_value=_app_falsa()), \
+         mock.patch.object(main, "get_unprocessed_videos_list", return_value=[{"id": "v1", "name": "a"}]):
+        assert main.main([]) == main.SAIDA_OK
+
+
+def test_prompt_context_e_limite_chegam_ao_grafo(clientes):
+    clientes([{"name": "c1", "drive_folder_id": "pasta_1", "prompt_context": "Café", "max_videos_per_run": 2}])
+    app = _app_falsa()
+    lista = mock.Mock(return_value=[{"id": "v1", "name": "a"}])
+    with mock.patch.object(main, "build_app", return_value=app), mock.patch.object(main, "get_unprocessed_videos_list", lista):
+        main.main([])
+    assert lista.call_args.kwargs["limit"] == 2
+    assert app.invoke.call_args.args[0]["prompt_context"] == "Café"
+
+
+def test_config_invalida_devolve_codigo_2(clientes, caplog):
+    clientes([{"name": "c1", "drive_folder_id": "' or '1'='1"}])
+    assert main.main([]) == main.SAIDA_CONFIG
+    assert "drive_folder_id" in caplog.text
 
 
 def test_grafo_real_com_nos_simulados():
@@ -56,6 +76,6 @@ def test_grafo_real_com_nos_simulados():
          mock.patch.object(main, "generate_description_node", no("gen", {"final_description": "ok"})), \
          mock.patch.object(main, "deliver_content_node", no("deliver", {})):
         app = main.build_app()
-        resultado, _tempo = main.process_single_video(app, "c", "pasta_1", {"id": "v1", "name": "a.mp4"})
+        resultado, _tempo = main.process_single_video(app, "c", "pasta_1", {"id": "v1", "name": "a.mp4"}, "ctx")
     assert ordem == ["fetch", "gen", "deliver"]
-    assert resultado["final_description"] == "ok" and resultado["error"] is None
+    assert resultado["final_description"] == "ok" and resultado["error"] is None and resultado["prompt_context"] == "ctx"

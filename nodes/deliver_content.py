@@ -1,9 +1,13 @@
 import io
+import logging
 import os
 
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
 from storage import db
+from utils.retry import executar_com_retry
+
+logger = logging.getLogger(__name__)
 
 OUTPUTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
 
@@ -28,8 +32,11 @@ def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str,
         mimetype='text/plain',
         resumable=True
     )
-    file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
-    print(f"[deliver_content_node] [{client_name}] 📤 Descrição carregada para o Drive: {base_name}_descricao.txt (ID: {file.get('id')})")
+    pedido = service.files().create(body=file_metadata, media_body=media, fields='id')
+    # Upload com retries em falhas transitórias; erros 4xx falham logo
+    file = executar_com_retry(pedido.execute, operacao="drive_upload", contexto={"client": client_name})
+    logger.info("Descrição carregada para o Drive: %s_descricao.txt", base_name,
+                extra={"client": client_name, "stage": "deliver"})
     return file.get('id')
 
 
@@ -40,9 +47,10 @@ def _remover_temporario(video_path):
     if video_path and video_path != "SKIP_NO_NEW_VIDEOS" and os.path.exists(video_path):
         try:
             os.remove(video_path)
-            print(f"[deliver_content_node] 🧹 Ficheiro temporário '{video_path}' eliminado.")
+            logger.debug("Ficheiro temporário eliminado: %s", video_path, extra={"stage": "cleanup"})
         except Exception as e:
-            print(f"⚠️ Não foi possível eliminar o ficheiro temporário '{video_path}': {e}")
+            logger.warning("Não foi possível eliminar o ficheiro temporário %s", video_path,
+                           extra={"stage": "cleanup", "error": str(e)})
 
 
 def _registar_erro(video_file_id, motivo: str, client_name: str) -> None:
@@ -55,7 +63,8 @@ def _registar_erro(video_file_id, motivo: str, client_name: str) -> None:
     try:
         db.mark_error(video_file_id, motivo, client_name=client_name)
     except Exception as e:
-        print(f"⚠️ Não foi possível registar o erro do vídeo {video_file_id} na base de dados: {e}")
+        logger.error("Não foi possível registar o erro na base de dados",
+                     extra={"video_id": video_file_id, "stage": "deliver", "error": str(e)})
 
 
 def deliver_content_node(state: AgentState) -> dict:
@@ -74,15 +83,15 @@ def deliver_content_node(state: AgentState) -> dict:
     try:
         # 1. Fluxo saltado por falta de vídeos novos
         if final_description == "SKIP_NO_NEW_VIDEOS" or video_path == "SKIP_NO_NEW_VIDEOS":
-            print(f"\n[deliver_content_node] ➡️ Sem novos conteúdos para entregar para {client_name}.")
+            logger.info("Sem novos conteúdos para entregar", extra={"client": client_name, "stage": "deliver"})
             return {}
 
         # 2. Houve erro num nó anterior ou a descrição está vazia: não entregar, registar o erro
         erro = state.get("error")
         if erro or not final_description:
             motivo = erro or "Descrição vazia."
-            print(f"\n[deliver_content_node] ❌ [{client_name}] '{original_filename}' não entregue: {motivo}")
-            print("[deliver_content_node] 🔁 Registado como erro; será tentado de novo na próxima execução.")
+            logger.error("%s não entregue; registado como erro para nova tentativa", original_filename,
+                         extra={"client": client_name, "video_id": video_file_id, "stage": "deliver", "error": motivo})
             _registar_erro(video_file_id, motivo, client_name)
             return {"error": motivo}
 
@@ -105,7 +114,8 @@ def deliver_content_node(state: AgentState) -> dict:
                                     client_name=client_name)
 
         # Resumo curto (sem despejar a descrição completa nos logs)
-        print(f"[deliver_content_node] ✅ [{client_name}] '{original_filename}' entregue ({len(final_description)} caracteres).")
+        logger.info("%s entregue (%d caracteres)", original_filename, len(final_description),
+                    extra={"client": client_name, "video_id": video_file_id, "stage": "deliver"})
         return {}
     except Exception as e:
         motivo = f"Falha na entrega: {e}"
