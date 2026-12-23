@@ -1,46 +1,18 @@
 import io
-import json
 import os
-import threading
 
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
+from storage import db
 
-DATABASE_FILE = os.path.join(os.path.dirname(__file__), '..', 'database', 'processed_videos.json')
 OUTPUTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
-db_lock = threading.Lock()
 
 
-def _save_to_processed_database(file_id: str):
-    """
-    Guarda o ID do vídeo na base de dados de memória para evitar reprocessamento.
-    (Protegido com Lock para ser seguro em Multithreading)
-    """
-    if not file_id:
-        return
-
-    with db_lock:
-        os.makedirs(os.path.dirname(DATABASE_FILE), exist_ok=True)
-
-        processed_ids = []
-        if os.path.exists(DATABASE_FILE):
-            try:
-                with open(DATABASE_FILE, 'r', encoding='utf-8') as f:
-                    processed_ids = json.load(f)
-            except Exception:
-                processed_ids = []
-
-        if file_id not in processed_ids:
-            processed_ids.append(file_id)
-
-        with open(DATABASE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(processed_ids, f, indent=2, ensure_ascii=False)
-
-
-def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str, text_content: str):
+def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str, text_content: str) -> str | None:
     """
     Faz o upload da descrição (.txt) para a pasta do Google Drive do cliente.
     Lança exceção em caso de falha (antes o erro era engolido e o vídeo dado como entregue).
+    Devolve o ID do ficheiro criado no Drive.
     """
     from googleapiclient.http import MediaIoBaseUpload
 
@@ -58,6 +30,7 @@ def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str,
     )
     file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
     print(f"[deliver_content_node] [{client_name}] 📤 Descrição carregada para o Drive: {base_name}_descricao.txt (ID: {file.get('id')})")
+    return file.get('id')
 
 
 def _remover_temporario(video_path):
@@ -72,11 +45,24 @@ def _remover_temporario(video_path):
             print(f"⚠️ Não foi possível eliminar o ficheiro temporário '{video_path}': {e}")
 
 
+def _registar_erro(video_file_id, motivo: str, client_name: str) -> None:
+    """
+    Regista a falha na base de dados (estado "error", mais uma tentativa e o motivo).
+    Uma falha a gravar o erro não pode esconder o erro original, por isso só é avisada.
+    """
+    if not video_file_id:
+        return
+    try:
+        db.mark_error(video_file_id, motivo, client_name=client_name)
+    except Exception as e:
+        print(f"⚠️ Não foi possível registar o erro do vídeo {video_file_id} na base de dados: {e}")
+
+
 def deliver_content_node(state: AgentState) -> dict:
     """
     Nó de Entrega.
-    Só grava o .txt, faz upload e marca como processado se não houver erro.
-    Em caso de erro, o vídeo fica por processar e volta a ser tentado na próxima execução.
+    Só grava o .txt, faz upload e marca como "caption_drafted" se não houver erro.
+    Em caso de erro, marca o vídeo como "error" e ele volta a ser tentado na próxima execução.
     """
     client_name = state.get("client_name") or "Desconhecido"
     final_description = state.get("final_description")
@@ -91,12 +77,13 @@ def deliver_content_node(state: AgentState) -> dict:
             print(f"\n[deliver_content_node] ➡️ Sem novos conteúdos para entregar para {client_name}.")
             return {}
 
-        # 2. Houve erro num nó anterior ou a descrição está vazia: não entregar nem marcar
+        # 2. Houve erro num nó anterior ou a descrição está vazia: não entregar, registar o erro
         erro = state.get("error")
         if erro or not final_description:
             motivo = erro or "Descrição vazia."
             print(f"\n[deliver_content_node] ❌ [{client_name}] '{original_filename}' não entregue: {motivo}")
-            print("[deliver_content_node] 🔁 O vídeo não foi marcado como processado e será tentado de novo.")
+            print("[deliver_content_node] 🔁 Registado como erro; será tentado de novo na próxima execução.")
+            _registar_erro(video_file_id, motivo, client_name)
             return {"error": motivo}
 
         # 3. Guardar o .txt local dentro de outputs/<cliente_seguro>/ (sem path traversal)
@@ -108,18 +95,22 @@ def deliver_content_node(state: AgentState) -> dict:
             f.write(final_description)
 
         # 4. Enviar o texto para a pasta de origem no Google Drive
+        drive_txt_id = None
         if drive_folder_id:
-            _upload_txt_to_drive(drive_folder_id, client_name, base_name, final_description)
+            drive_txt_id = _upload_txt_to_drive(drive_folder_id, client_name, base_name, final_description)
 
-        # 5. Só agora, com tudo entregue, registar o vídeo como processado
+        # 5. Só agora, com tudo entregue, registar o vídeo como "caption_drafted"
         if video_file_id:
-            _save_to_processed_database(video_file_id)
+            db.mark_caption_drafted(video_file_id, final_description, output_file_path, drive_txt_id,
+                                    client_name=client_name)
 
         # Resumo curto (sem despejar a descrição completa nos logs)
         print(f"[deliver_content_node] ✅ [{client_name}] '{original_filename}' entregue ({len(final_description)} caracteres).")
         return {}
     except Exception as e:
-        return {"error": f"Falha na entrega: {e}"}
+        motivo = f"Falha na entrega: {e}"
+        _registar_erro(video_file_id, motivo, client_name)
+        return {"error": motivo}
     finally:
         # Limpar sempre o MP4 temporário, mesmo quando houve erro
         _remover_temporario(video_path)

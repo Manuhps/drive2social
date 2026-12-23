@@ -47,7 +47,8 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 
 **`deliver_content_node`** (`nodes/deliver_content.py`)
 - Com `error` ou descrição vazia: não grava, não envia, não marca.
-- Sem erro: grava `outputs/<cliente_seguro>/<nome>.txt`, envia `<nome>_descricao.txt` para a pasta do cliente e só depois regista o ID em `database/processed_videos.json`.
+- Sem erro: grava `outputs/<cliente_seguro>/<nome>.txt`, envia `<nome>_descricao.txt` para a pasta do cliente e só depois marca o vídeo como `caption_drafted` no SQLite (com a descrição, o caminho local e o ID do `.txt` no Drive).
+- Com erro: marca o vídeo como `error`, soma uma tentativa e guarda o motivo em `last_error`.
 - Uma falha no upload devolve `error` e o vídeo não fica marcado.
 - Remove sempre o MP4 temporário num `finally`.
 
@@ -56,14 +57,16 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - `ThreadPoolExecutor` com 5 workers por cliente; os clientes são processados em sequência com uma pausa de 5 segundos entre eles.
 - `_token_lock` (`nodes/fetch_video.py`) protege a leitura, renovação e gravação de `config/token.json`, para que várias threads não renovem nem escrevam o token ao mesmo tempo.
 - O objeto de serviço do Drive é criado por chamada, porque não é seguro partilhá-lo entre threads.
-- `db_lock` (`nodes/deliver_content.py`) protege a leitura e escrita de `processed_videos.json`.
+- `storage/db.py` usa um lock global e uma ligação curta por operação, com `PRAGMA journal_mode=WAL` e `PRAGMA foreign_keys=ON`. Há um teste com 10 threads a escrever em simultâneo.
 - Os ficheiros temporários incluem o ID do vídeo, por isso não colidem.
 
 ## 5. Idempotência e erros
 
-- Um vídeo só entra em `processed_videos.json` depois de a descrição ser gravada e enviada com sucesso.
+- `fetch_video` regista o vídeo como `discovered` antes do download (`record_discovered`, que mantém o estado, as tentativas e o último erro se o vídeo já existir).
+- Só os estados de `PROCESSED_STATES` (`caption_drafted` em diante e `excluded`) são ignorados na listagem; `discovered`, `analyzed` e `error` voltam a ser tentados.
+- No arranque, `main.py` cria as tabelas e importa os IDs do antigo `database/processed_videos.json` como `caption_drafted` (cliente `legacy`), sem apagar o ficheiro e sem duplicar.
 - Qualquer falha deixa o vídeo pendente e ele volta a ser tentado na execução seguinte.
-- Limitação: se o upload do `.txt` correr bem mas a gravação do estado falhar, a próxima execução gera e envia uma segunda descrição. A Fase 2 resolve isto com estados explícitos em SQLite.
+- Limitação: se o upload do `.txt` correr bem mas a gravação do estado falhar, a próxima execução gera e envia uma segunda descrição. Para fechar este caso será preciso um estado intermédio antes do upload (por exemplo, gravar o ID do `.txt` e verificar se já existe no Drive).
 - `main.py` conta como falha qualquer resultado com `error` e mostra o resumo por cliente e total.
 
 ## 6. Fronteiras de segurança (`config/validation.py`)
@@ -86,17 +89,19 @@ A configuração de cada cliente é validada em `main.py` antes de qualquer cham
 
 O scope atual é o mais amplo, mas o código só lista, descarrega e cria ficheiros. Quando a entrega deixar de escrever no Drive (Fase 3, via Postiz), o scope volta a `drive.readonly`. Mudar o scope obriga a apagar `config/token.json` e autorizar de novo.
 
-## 8. Arquitetura alvo (Fases 2 e 3)
+## 8. Persistência e arquitetura alvo (Fases 2 e 3)
 
 ### Porquê SQLite local
 A API pública do Postiz (`GET /public/v1/posts`) devolve datas e estados das publicações (`DRAFT`, `QUEUE`, `PUBLISHED`, `ERROR`), mas não devolve os anexos de vídeo. Para saber que vídeo do Drive corresponde a que publicação, e evitar duplicados, a pipeline precisa do seu próprio registo.
 
-### Modelo de dados proposto
+### Modelo de dados (implementado em `storage/db.py`)
 
-| Tabela | Campos principais |
+| Tabela | Campos |
 |---|---|
-| `videos` | `video_id`, `client`, `file_name`, `hash`, `scenario`, `state`, `attempts`, `last_error` |
-| `posts` | `video_id`, `platform`, `caption`, `media_url`, `postiz_post_id`, `publish_date`, `state` |
+| `videos` | `video_id` (PK), `client_name`, `file_name`, `drive_folder_id`, `state`, `scenario`, `caption_text`, `local_output_path`, `drive_txt_id`, `attempts`, `last_error`, `created_at`, `updated_at` |
+| `posts` | `id` (PK), `video_id` (FK com `ON DELETE CASCADE`), `platform`, `postiz_media_url`, `postiz_post_id`, `publish_date`, `state`, `last_error`, `created_at`, `updated_at`, com `UNIQUE(video_id, platform)` |
+
+A tabela `posts` já existe, mas só vai ser usada quando a integração com o Postiz for feita. As datas são gravadas em UTC (ISO 8601).
 
 ### Máquina de estados
 

@@ -35,7 +35,7 @@ def test_listagem_rejeita_id_malicioso():
 def test_filtra_videos_ja_processados():
     servico = _servico_com_paginas([{"files": [{"id": "a"}, {"id": "b"}, {"id": "c"}]}])
     with mock.patch.object(F, "_get_drive_service", return_value=servico), \
-         mock.patch.object(F, "_load_processed_videos", return_value=["b"]):
+         mock.patch.object(F.db, "get_processed_ids", return_value={"b"}):
         pendentes = F.get_unprocessed_videos_list("cliente", "pasta_1", limit=5)
     assert [v["id"] for v in pendentes] == ["a", "c"]
 
@@ -43,7 +43,7 @@ def test_filtra_videos_ja_processados():
 def test_limite_de_videos_pendentes():
     servico = _servico_com_paginas([{"files": [{"id": str(i)} for i in range(10)]}])
     with mock.patch.object(F, "_get_drive_service", return_value=servico), \
-         mock.patch.object(F, "_load_processed_videos", return_value=[]):
+         mock.patch.object(F.db, "get_processed_ids", return_value=set()):
         assert len(F.get_unprocessed_videos_list("cliente", "pasta_1", limit=5)) == 5
 
 
@@ -58,7 +58,20 @@ def test_falha_no_download_define_error_e_limpa(tmp_path, monkeypatch):
         })
     assert "rede em baixo" in estado["error"]
     assert "video_path" not in estado
-    assert list(tmp_path.iterdir()) == []
+    # Só pode restar a base de dados de teste; nenhum MP4 parcial
+    assert not list(tmp_path.glob("*.mp4"))
+    # O vídeo ficou registado como descoberto antes do download
+    assert F.db.get_video("vid_1")["state"] == "discovered"
+
+
+def test_ja_processado_no_sqlite_e_filtrado(db_isolada):
+    db_isolada.mark_caption_drafted("b", "texto", None, None)
+    db_isolada.mark_error("c", "falhou")
+    servico = _servico_com_paginas([{"files": [{"id": "a"}, {"id": "b"}, {"id": "c"}]}])
+    with mock.patch.object(F, "_get_drive_service", return_value=servico):
+        pendentes = F.get_unprocessed_videos_list("cliente", "pasta_1", limit=5)
+    # "b" já foi entregue; "c" está em erro e volta a ser tentado
+    assert [v["id"] for v in pendentes] == ["a", "c"]
 
 
 def test_file_id_invalido_define_error():

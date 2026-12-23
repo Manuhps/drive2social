@@ -11,10 +11,13 @@ from config.validation import nome_cliente_seguro, validar_drive_folder_id
 from nodes.deliver_content import deliver_content_node
 from nodes.fetch_video import fetch_video_node, get_unprocessed_videos_list
 from nodes.generate_description import generate_description_node
+from storage import db
 
 # Cooldown entre clientes para evitar rate limiting (503) da API do Gemini
 COOLDOWN_BETWEEN_CLIENTS = 5
 MAX_WORKERS = 5
+# Ficheiro de estado antigo (antes do SQLite), importado uma vez no arranque
+LEGACY_JSON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database", "processed_videos.json")
 
 
 def build_app():
@@ -82,6 +85,11 @@ def main():
         return
 
     print(f"\n📋 {len(clients)} cliente(s) carregado(s) do ficheiro de configuração.\n")
+
+    # Preparar a base de dados SQLite e importar o estado antigo em JSON (idempotente)
+    caminho_db = db.init_db()
+    importados = db.migrate_from_legacy_json(LEGACY_JSON_PATH)
+    print(f"🗄️ Base de dados: {caminho_db}" + (f" ({importados} vídeo(s) importado(s) do JSON antigo)" if importados else ""))
 
     # 2. Compilar o grafo uma vez e reutilizar para todos os clientes
     app = build_app()

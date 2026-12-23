@@ -29,6 +29,10 @@ def _ler_inteiro_positivo(nome: str, valor_por_defeito: int) -> int:
 # Tempo máximo (segundos) à espera que o Gemini termine de processar um vídeo carregado
 GEMINI_POLL_TIMEOUT_SEC = _ler_inteiro_positivo("GEMINI_POLL_TIMEOUT_SEC", 300)
 
+# Caminho da base de dados SQLite (por defeito database/drive2social.db na raiz do projeto)
+_RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SQLITE_DB_PATH = os.getenv("SQLITE_DB_PATH") or os.path.join(_RAIZ, "database", "drive2social.db")
+
 try:
     if api_key:
         gemini_client = genai.Client(api_key=api_key)

@@ -24,7 +24,7 @@ dev = [
 
 [tool.setuptools]
 # Pacotes do projeto (o main.py corre diretamente na raiz)
-packages = ["agent", "config", "nodes"]
+packages = ["agent", "config", "nodes", "storage"]
 py-modules = ["main"]
 
 [tool.ruff]

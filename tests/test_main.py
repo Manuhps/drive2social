@@ -35,6 +35,7 @@ def test_contagem_de_sucessos_e_falhas(capsys):
     with mock.patch.object(main, "load_clients", return_value=clientes), \
          mock.patch.object(main, "build_app", return_value=app), \
          mock.patch.object(main, "COOLDOWN_BETWEEN_CLIENTS", 0), \
+         mock.patch.object(main, "LEGACY_JSON_PATH", "/nao/existe.json"), \
          mock.patch.object(main, "get_unprocessed_videos_list", return_value=[{"id": "v1", "name": "a"}, {"id": "v2", "name": "b"}]):
         main.main()
     saida = capsys.readouterr().out
