@@ -1,8 +1,25 @@
+# Segredos e credenciais (nunca versionar)
 .env
-explicacao.md
-sample_video.mp4
 credentials.json
 config/token.json
-temp_*.mp4
+
+# Configuração real dos clientes (contém IDs de pastas do Google Drive)
+config/clients.json
+
+# Dados gerados em execução
 database/
 outputs/
+temp_*.mp4
+sample_video.mp4
+explicacao.md
+
+# Ficheiros compilados e caches de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Ambientes virtuais
+.venv/
+venv/

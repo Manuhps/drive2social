@@ -1,0 +1,10 @@
+[
+  {
+    "client_name": "cliente_exemplo_1",
+    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1"
+  },
+  {
+    "client_name": "cliente_exemplo_2",
+    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_2"
+  }
+]

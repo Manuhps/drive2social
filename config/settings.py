@@ -2,10 +2,10 @@ import os
 from dotenv import load_dotenv
 from google import genai
 
-# Carregar variáveis de ambiente do ficheiro .env (forçando override se já existirem na consola)
-load_dotenv(override=True)
+# Carregar variáveis de ambiente do ficheiro .env sem override:
+# as variáveis reais do ambiente (Docker, CI) têm prioridade sobre o .env local
+load_dotenv()
 
-COMPOSIO_API_KEY = os.getenv("COMPOSIO_API_KEY")
 api_key = os.getenv("GEMINI_API_KEY")
 
 try:
