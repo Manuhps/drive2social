@@ -46,15 +46,19 @@ drive2social-pipeline/
 │   └── graph.py                # AgentState (estado partilhado pelos nós)
 ├── config/
 │   ├── settings.py             # Leitura do .env e cliente Gemini
+│   ├── schemas.py              # Validação do clients.json com Pydantic v2
 │   ├── validation.py           # Validação de IDs e proteção contra path traversal
 │   └── clients.example.json    # Exemplo de configuração de clientes
 ├── nodes/
 │   ├── fetch_video.py          # Autenticação, listagem paginada e download do Drive
 │   ├── generate_description.py # Análise do vídeo e geração da descrição
 │   └── deliver_content.py      # Gravação, upload, estado e limpeza
+├── utils/
+│   ├── logging_config.py       # Logging estruturado (texto ou JSON) com máscara de segredos
+│   └── retry.py                # Retries com backoff exponencial (tenacity)
 ├── storage/
 │   └── db.py                   # SQLite: esquema, máquina de estados e migração do JSON antigo
-├── tests/                      # 76 testes pytest, só com mocks e SQLite temporário
+├── tests/                      # 130 testes pytest, só com mocks e SQLite temporário
 ├── docs/ARQUITETURA.md
 ├── .github/workflows/ci.yml    # ruff, pytest e pip-audit
 ├── pyproject.toml / requirements.txt
@@ -63,7 +67,7 @@ drive2social-pipeline/
 
 Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/` (base de dados SQLite e o antigo `processed_videos.json`, se existir) e `outputs/`.
 
-**Planeado (ainda não existe):** logging estruturado, retries com backoff, CLI, Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
+**Planeado (ainda não existe):** Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
 
 ## Instalação e configuração
 
@@ -89,18 +93,41 @@ Exemplo de `config/clients.json`:
 
 ```json
 [
-  { "client_name": "cliente_exemplo_1", "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1" }
+  {
+    "name": "cliente_exemplo_1",
+    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1",
+    "prompt_context": "Loja de café de especialidade; tom próximo e informal.",
+    "active": true,
+    "max_videos_per_run": 5
+  }
 ]
 ```
+
+| Campo | Obrigatório | Descrição |
+|---|---|---|
+| `name` | Sim | Nome do cliente (o antigo `client_name` continua a ser aceite) |
+| `drive_folder_id` | Sim | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`) |
+| `prompt_context` | Não | Contexto extra para o prompt (tom, produto, público) |
+| `active` | Não (`true`) | `false` exclui o cliente das execuções |
+| `max_videos_per_run` | Não (5) | Máximo de vídeos por execução (>= 1) |
+
+O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema para a execução com uma mensagem clara e código de saída 2.
 
 ## Comandos
 
 | Comando | O que faz |
 |---|---|
-| `python main.py` | Corre a pipeline para todos os clientes |
+| `python main.py` | Corre a pipeline para todos os clientes ativos |
+| `python main.py --client NOME` | Só esse cliente (pode repetir-se); um nome inexistente termina com código 2 |
+| `python main.py --dry-run` | Lista os vídeos que seriam processados, sem descarregar, chamar o Gemini nem gravar nada |
+| `python main.py --retry-failed` | Processa só os vídeos em estado `error` na base de dados |
+| `python main.py --stats` | Resumo de vídeos por cliente e estado (sem Drive nem Gemini) |
+| `python main.py --log-format json --log-level DEBUG` | Sobrepõe `LOG_FORMAT` e `LOG_LEVEL` |
 | `pytest -v` | Corre os testes (sem chamadas a APIs reais) |
 | `ruff check .` | Lint |
 | `pip-audit -r requirements.txt` | Auditoria de vulnerabilidades nas dependências |
+
+Códigos de saída: `0` sem falhas, `1` com vídeos falhados, `2` erro de configuração ou de argumentos.
 
 ## Variáveis de ambiente
 
@@ -108,6 +135,8 @@ Exemplo de `config/clients.json`:
 GEMINI_API_KEY=a_tua_chave_gemini_aqui
 GEMINI_POLL_TIMEOUT_SEC=300
 SQLITE_DB_PATH=database/drive2social.db
+LOG_LEVEL=INFO
+LOG_FORMAT=text
 ```
 
 | Variável | Obrigatória | Por defeito | Descrição |
@@ -115,6 +144,8 @@ SQLITE_DB_PATH=database/drive2social.db
 | `GEMINI_API_KEY` | Sim | | Chave da API do Gemini |
 | `GEMINI_POLL_TIMEOUT_SEC` | Não | `300` | Segundos máximos à espera que o Gemini processe um vídeo |
 | `SQLITE_DB_PATH` | Não | `database/drive2social.db` | Caminho da base de dados SQLite |
+| `LOG_LEVEL` | Não | `INFO` | `DEBUG`, `INFO`, `WARNING` ou `ERROR` |
+| `LOG_FORMAT` | Não | `text` | `text` (terminal) ou `json` (uma linha JSON por evento, com `timestamp` UTC, `level`, `logger`, `message` e contexto `client`, `video_id`, `stage`, `attempt`, `error`) |
 
 As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker e CI).
 
@@ -123,7 +154,7 @@ As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker 
 **Segurança e privacidade**
 - `.env`, `credentials.json`, `config/token.json` e `config/clients.json` estão no `.gitignore`; só os ficheiros de exemplo são versionados.
 - `config/validation.py` valida os IDs do Drive (`^[A-Za-z0-9_-]+$`) antes de entrarem na query da API e sanitiza o nome do cliente, garantindo que os ficheiros ficam sempre dentro de `outputs/`.
-- Os logs mostram só o tamanho da descrição, não o texto completo.
+- Os logs mostram só o tamanho da descrição, não o texto completo, e um filtro mascara a chave do Gemini e tokens OAuth antes de qualquer saída.
 - O token OAuth e a base de dados são protegidos com `threading.Lock`; todas as queries SQL são parametrizadas.
 - A CI corre `pip-audit` em cada push e pull request.
 
@@ -133,19 +164,18 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 **Limitações atuais**
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
-- Logs com `print`, sem níveis nem formato estruturado.
 - Só uma descrição genérica por vídeo; ainda não há versões por plataforma nem validação automática das regras de escrita.
 - A autenticação OAuth *Desktop* não funciona dentro de um contentor sem preparar o token fora dele.
 
 ## Roadmap
 
-**Fase 2: engenharia backend**
+**Fase 2: engenharia backend (concluída, exceto Docker)**
 - ~~Estado em **SQLite** com máquina de estados por vídeo e plataforma~~ (feito: `storage/db.py`, com migração automática do JSON antigo). Estados: `discovered -> analyzed -> caption_drafted -> caption_approved -> media_uploaded -> postiz_draft -> scheduled -> published` (ou `error` / `excluded`).
-- Retries com backoff exponencial (`tenacity`) para erros 429 e 5xx.
-- `logging` estruturado.
-- Validação da configuração com **Pydantic**.
-- CLI com `--client`, `--dry-run` e `--retry-failed`.
-- **Docker**.
+- ~~Retries com backoff exponencial (`tenacity`) para erros 429 e 5xx~~ (feito: `utils/retry.py`).
+- ~~`logging` estruturado~~ (feito: `utils/logging_config.py`).
+- ~~Validação da configuração com **Pydantic**~~ (feito: `config/schemas.py`).
+- ~~CLI com `--client`, `--dry-run`, `--retry-failed` e `--stats`~~ (feito: `main.py`).
+- **Docker** (pendente; exige decidir como gerar o token OAuth fora do contentor).
 
 **Fase 3: IA e integração**
 - Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).

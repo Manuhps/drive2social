@@ -12,3 +12,5 @@ class AgentState(TypedDict):
     final_description: Optional[str]
     # Mensagem de erro do nó que falhou; se estiver preenchida, o vídeo não é dado como processado
     error: Optional[str]
+    # Contexto opcional do cliente (config/clients.json) acrescentado ao prompt do Gemini
+    prompt_context: Optional[str]
