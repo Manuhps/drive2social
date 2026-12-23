@@ -1,9 +1,11 @@
 import os
 import time
+
 from google.genai import errors as genai_errors
 from google.genai import types  # Necessário para configurar o system_instruction
+
 from agent.graph import AgentState
-from config.settings import gemini_client, GEMINI_POLL_TIMEOUT_SEC
+from config.settings import GEMINI_POLL_TIMEOUT_SEC, gemini_client
 
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 10
@@ -20,7 +22,7 @@ def generate_description_node(state: AgentState) -> dict:
     video_path = state.get("video_path")
 
     if video_path == "SKIP_NO_NEW_VIDEOS":
-        print(f"[generate_description_node] ⏩ Sem vídeo novo. A saltar geração de descrição.")
+        print("[generate_description_node] ⏩ Sem vídeo novo. A saltar geração de descrição.")
         return {"final_description": "SKIP_NO_NEW_VIDEOS"}
 
     if not video_path or not os.path.exists(video_path):
@@ -82,7 +84,8 @@ def generate_description_node(state: AgentState) -> dict:
                 break  # Sucesso, sair do ciclo
             except genai_errors.ServerError as e:
                 if attempt < MAX_RETRIES:
-                    print(f"\n[generate_description_node] ⚠️ Servidor ocupado (tentativa {attempt}/{MAX_RETRIES}). A aguardar {RETRY_DELAY_SECONDS}s...")
+                    print(f"\n[generate_description_node] ⚠️ Servidor ocupado (tentativa {attempt}/{MAX_RETRIES}). "
+                          f"A aguardar {RETRY_DELAY_SECONDS}s...")
                     time.sleep(RETRY_DELAY_SECONDS)
                 else:
                     return {"error": f"Servidor Gemini indisponível após {MAX_RETRIES} tentativas: {e}",

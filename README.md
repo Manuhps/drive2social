@@ -1,5 +1,7 @@
 # Drive2Social Pipeline 🚀
 
+[![CI](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuhps/drive2social-pipeline/actions/workflows/ci.yml)
+
 Uma infraestrutura de automação desenvolvida em Python para agências de redes sociais e gestores de conteúdo. O **Drive2Social Pipeline** atua como um agente autónomo que sincroniza pastas do Google Drive com inteligência artificial multimodal, transformando vídeos "crus" em legendas de alta conversão prontas a publicar.
 
 ---
@@ -39,7 +41,10 @@ A pipeline assenta em **LangGraph** (orquestração de agentes) e flui em quatro
 
 1. Clona o repositório e instala as dependências do ecossistema Google e LangGraph:
    ```bash
-   pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib google-genai langgraph python-dotenv
+   pip install -r requirements.txt
+   # ou, para desenvolvimento (testes, ruff e pip-audit):
+   pip install -e ".[dev]"
+   pytest -v
    ```
 
 2. Copia o ficheiro de exemplo `.env.example` para `.env` na raiz do projeto e preenche a chave:

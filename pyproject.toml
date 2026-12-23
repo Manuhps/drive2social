@@ -1,0 +1,41 @@
+# Configuração do projeto, dependências e ferramentas (ruff e pytest)
+[project]
+name = "drive2social-pipeline"
+version = "0.2.0"
+description = "Pipeline em Python que sincroniza pastas do Google Drive e usa IA para gerar descrições para redes sociais."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph>=1.0,<2",
+    "google-genai>=1.0,<4",
+    "google-api-python-client>=2.100,<3",
+    "google-auth-oauthlib>=1.2,<2",
+    "google-auth-httplib2>=0.2,<1",
+    "python-dotenv>=1.0,<2",
+]
+
+[project.optional-dependencies]
+# Ferramentas de desenvolvimento: testes, lint e auditoria de dependências
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.6,<1",
+    "pip-audit>=2.7,<3",
+]
+
+[tool.setuptools]
+# Pacotes do projeto (o main.py corre diretamente na raiz)
+packages = ["agent", "config", "nodes"]
+py-modules = ["main"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = [".venv", "venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

@@ -1,0 +1,7 @@
+# Dependências de execução (as mesmas do pyproject.toml)
+langgraph>=1.0,<2
+google-genai>=1.0,<4
+google-api-python-client>=2.100,<3
+google-auth-oauthlib>=1.2,<2
+google-auth-httplib2>=0.2,<1
+python-dotenv>=1.0,<2

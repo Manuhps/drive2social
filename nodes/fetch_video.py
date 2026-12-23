@@ -1,9 +1,10 @@
-import os
 import io
 import json
+import os
 import threading
+
 from agent.graph import AgentState
-from config.validation import validar_drive_folder_id, nome_cliente_seguro
+from config.validation import nome_cliente_seguro, validar_drive_folder_id
 
 # Ficheiros de autenticação OAuth2 e base de dados de memória
 CREDENTIALS_FILE = os.path.join(os.path.dirname(__file__), '..', 'credentials.json')
@@ -113,14 +114,14 @@ def get_unprocessed_videos_list(client_name: str, drive_folder_id: str, limit: i
     try:
         service = _get_drive_service()
     except Exception as e:
-        raise ConnectionError(f"Erro ao ligar ao Google Drive: {str(e)}")
+        raise ConnectionError(f"Erro ao ligar ao Google Drive: {str(e)}") from e
 
     processed_ids = set(_load_processed_videos())
 
     try:
         files = _list_all_mp4(service, drive_folder_id)
     except Exception as e:
-        raise ConnectionError(f"Erro ao listar ficheiros do Drive para '{client_name}': {str(e)}")
+        raise ConnectionError(f"Erro ao listar ficheiros do Drive para '{client_name}': {str(e)}") from e
 
     return [f for f in files if f.get('id') not in processed_ids][:limit]
 
