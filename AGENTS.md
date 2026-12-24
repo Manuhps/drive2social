@@ -1,0 +1,50 @@
+# drive2social (d2s)
+
+Pipeline em Python com LangGraph e SQLite. Lê vídeos MP4 da pasta do Google Drive de cada cliente, gera uma descrição com o Gemini e guarda o estado de cada vídeo.
+Repositório: https://github.com/Manuhps/drive2social
+
+## Comunicação
+- Responde ao Manuel em português de Portugal.
+- Explica o raciocínio, sê crítico e aponta trade-offs em vez de aceitar um pedido sem o questionar.
+- Não inventes resultados. Se não verificaste, diz que não verificaste.
+- Antes de uma alteração relevante, propõe o plano e espera a aprovação do Manuel.
+
+## Git
+- Não trabalhes diretamente em `main`.
+- Cria uma branch, faz commits claros e abre um pull request.
+- Não faças merge. O merge só acontece quando o Manuel o aprovar explicitamente.
+- Não apagues branches, não forces push e não reescrevas histórico já publicado.
+
+## Código
+- Comenta o código em português, em cada alteração.
+- Mantém o estilo e a estrutura que já existem: `main.py`, `agent/`, `nodes/`, `storage/`, `utils/` e `config/`.
+- Não alargues o âmbito: faz só o que foi pedido e aprovado.
+- Aplica aqui as mesmas práticas de engenharia, testes e segurança usadas no Hunch.
+
+## Segurança e privacidade
+- Nunca versiones nem publiques `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, a base SQLite ou os ficheiros gerados em `outputs/`.
+- Não escrevas segredos, tokens nem o texto completo das descrições nos logs. Mantém a máscara de segredos.
+- Usa sempre queries SQL parametrizadas.
+- Valida os IDs das pastas do Drive e impede path traversal no nome do cliente.
+- O código não deve apagar ficheiros no Google Drive.
+- Corre `pip-audit` e não ignores uma vulnerabilidade conhecida sem a explicar.
+- Guarda só os dados necessários.
+
+## Testes e verificação
+- Não apagues nem desatives testes que falhem para a verificação passar.
+- Os testes usam mocks e uma base SQLite temporária. Não chamem o Drive nem o Gemini reais.
+- Corre `pytest`, `ruff check .` e `pip-audit -r requirements.txt`.
+- Diz o que passou, o que falhou e o que não foi testado.
+
+## Estado do projeto
+- As fases 1 e 2 estão em `main`, exceto o Docker, que continua pendente.
+- A fase 3 ainda não começou: saída por plataforma, validação das legendas, alternância de cenários, limite do TikTok e Postiz só em rascunho.
+- Não comeces a fase 3 nem o Docker sem o Manuel pedir.
+- Os IDs antigos de pastas do Drive continuam no histórico do git, no commit inicial. Não os copies para ficheiros novos.
+
+## Comandos
+- `python main.py --dry-run`
+- `python main.py --stats`
+- `pytest -v`
+- `ruff check .`
+- `pip-audit -r requirements.txt`
