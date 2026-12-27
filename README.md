@@ -13,6 +13,7 @@ Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Instalação e configuração](#instalação-e-configuração)
 - [Comandos](#comandos)
+- [Docker](#docker)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
 - [Segurança, privacidade e limitações atuais](#segurança-privacidade-e-limitações-atuais)
 - [Roadmap](#roadmap)
@@ -60,14 +61,17 @@ drive2social/
 │   ├── arquitetura.drawio      # Diagrama editável (draw.io)
 │   ├── arquitetura.png         # Imagem do diagrama usada neste README
 │   └── gerar_diagrama.py       # Gera o .drawio e o .png a partir da mesma definição
-├── .github/workflows/ci.yml    # ruff, pytest e pip-audit
+├── .github/workflows/ci.yml    # ruff, pytest, pip-audit e verificação da imagem Docker
+├── Dockerfile                  # Imagem Python 3.11-slim, executada como utilizador sem privilégios
+├── docker-compose.yml          # Monta .env, base de dados, outputs e credenciais
+├── .dockerignore               # Exclui segredos, dados locais, testes e caches da imagem
 ├── pyproject.toml / requirements.txt
 └── .env.example
 ```
 
 Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/` (base de dados SQLite e o antigo `processed_videos.json`, se existir) e `outputs/`.
 
-**Planeado (ainda não existe):** Docker, saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
+**Planeado (ainda não existe):** saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
 
 ## Instalação e configuração
 
@@ -129,6 +133,57 @@ O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema p
 
 Códigos de saída: `0` sem falhas, `1` com vídeos falhados, `2` erro de configuração ou de argumentos.
 
+## Docker
+
+A pipeline pode correr num contentor, sem instalar Python nem dependências no PC. Precisas do Docker com o plugin Compose v2.
+
+**Antes da primeira utilização com Docker:** gera o `config/token.json` uma vez fora do contentor, porque o primeiro login OAuth abre o browser:
+
+```bash
+python main.py                # execução normal fora do Docker; o browser abre e o token fica em config/token.json
+# confirma que config/clients.json, credentials.json e config/token.json existem
+mkdir -p database outputs     # evita que o Docker crie estas pastas como root
+```
+
+Se algum dos ficheiros montados não existir, o Docker cria uma **pasta** com esse nome no lugar do ficheiro. Cria-os antes de correr o Compose.
+
+Construir a imagem e ver o resumo da base de dados:
+
+```bash
+docker build -t drive2social .
+docker run --rm -v ./database:/app/database drive2social --stats
+```
+
+Com Docker Compose (recomendado: monta o `.env`, a base de dados, os `outputs/` e as credenciais):
+
+```bash
+docker compose build
+docker compose run --rm drive2social --stats
+docker compose run --rm drive2social --dry-run
+docker compose run --rm drive2social --client loja
+docker compose run --rm drive2social --retry-failed
+```
+
+O que o `docker-compose.yml` monta:
+
+| No PC | No contentor | Modo | Motivo |
+|---|---|---|---|
+| `.env` | variáveis de ambiente | opcional | `GEMINI_API_KEY` e restantes variáveis |
+| `./database` | `/app/database` | leitura e escrita | A base SQLite persiste entre execuções |
+| `./outputs` | `/app/outputs` | leitura e escrita | Descrições `.txt` geradas |
+| `./config/clients.json` | `/app/config/clients.json` | só leitura | Configuração dos clientes |
+| `./credentials.json` | `/app/credentials.json` | só leitura | Credenciais OAuth da app Google |
+| `./config/token.json` | `/app/config/token.json` | leitura e escrita | O `google-auth` renova o token expirado e grava-o de volta |
+
+Notas:
+- O contentor corre como utilizador sem privilégios (`appuser`), nunca como root. O CI confirma isto em cada pull request.
+- O `.dockerignore` impede que `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, a base de dados e os `outputs/` entrem na imagem.
+- **Linux:** as pastas montadas pertencem ao teu utilizador e o `appuser` pode não conseguir escrever nelas nem renovar o `config/token.json`. Nesse caso corre com o teu UID/GID:
+  ```bash
+  DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm drive2social --stats
+  ```
+- Sem `.env`, o Compose não falha (`required: false`), mas a pipeline precisa da `GEMINI_API_KEY` para gerar descrições.
+
 ## Variáveis de ambiente
 
 ```env
@@ -165,17 +220,17 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
 - Só uma descrição genérica por vídeo; ainda não há versões por plataforma nem validação automática das regras de escrita.
-- A autenticação OAuth *Desktop* não funciona dentro de um contentor sem preparar o token fora dele.
+- A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).
 
 ## Roadmap
 
-**Fase 2: engenharia backend (concluída, exceto Docker)**
+**Fase 2: engenharia backend (concluída)**
 - ~~Estado em **SQLite** com máquina de estados por vídeo e plataforma~~ (feito: `storage/db.py`, com migração automática do JSON antigo). Estados: `discovered -> analyzed -> caption_drafted -> caption_approved -> media_uploaded -> postiz_draft -> scheduled -> published` (ou `error` / `excluded`).
 - ~~Retries com backoff exponencial (`tenacity`) para erros 429 e 5xx~~ (feito: `utils/retry.py`).
 - ~~`logging` estruturado~~ (feito: `utils/logging_config.py`).
 - ~~Validação da configuração com **Pydantic**~~ (feito: `config/schemas.py`).
 - ~~CLI com `--client`, `--dry-run`, `--retry-failed` e `--stats`~~ (feito: `main.py`).
-- **Docker** (pendente; exige decidir como gerar o token OAuth fora do contentor).
+- ~~**Docker**~~ (feito: `Dockerfile`, `docker-compose.yml` e `.dockerignore`; o token OAuth é gerado uma vez fora do contentor e montado em leitura e escrita).
 
 **Fase 3: IA e integração**
 - Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).

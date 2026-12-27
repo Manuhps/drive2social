@@ -1,0 +1,36 @@
+# Docker Compose para correr a pipeline drive2social em contentor.
+# Exemplos:
+#   docker compose run --rm drive2social --stats
+#   docker compose run --rm drive2social --dry-run
+#   docker compose run --rm drive2social --client loja
+
+services:
+  drive2social:
+    build: .
+    image: drive2social:local
+    # Recolhe processos filhos (útil com threads e subprocessos)
+    init: true
+    # É um CLI em lote: corre, termina e não deve ser reiniciado automaticamente
+    restart: "no"
+    # Por defeito corre como appuser (definido no Dockerfile).
+    # Em Linux, as pastas e ficheiros montados pertencem ao teu utilizador; se o contentor não conseguir
+    # escrever em database/ ou outputs/, corre com o teu UID/GID: DOCKER_UID=$(id -u) DOCKER_GID=$(id -g)
+    user: "${DOCKER_UID:-appuser}:${DOCKER_GID:-appuser}"
+    # Variáveis do .env (GEMINI_API_KEY, etc.). Opcional: sem .env o Compose não falha
+    # (por exemplo no CI, onde o .env não existe)
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Base de dados SQLite persistente entre execuções
+      - ./database:/app/database
+      # Descrições .txt geradas, persistentes no anfitrião
+      - ./outputs:/app/outputs
+      # Configuração dos clientes: só leitura
+      - ./config/clients.json:/app/config/clients.json:ro
+      # Credenciais OAuth da app Google: só leitura
+      - ./credentials.json:/app/credentials.json:ro
+      # Token OAuth: leitura e escrita, para o google-auth renovar o token expirado sozinho.
+      # Tem de ser gerado uma vez fora do contentor (correr python main.py no PC, que abre o browser),
+      # porque dentro do contentor não há browser para o primeiro login.
+      - ./config/token.json:/app/config/token.json
