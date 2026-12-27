@@ -37,9 +37,9 @@ Repositório: https://github.com/Manuhps/drive2social
 - Diz o que passou, o que falhou e o que não foi testado.
 
 ## Estado do projeto
-- As fases 1 e 2 estão em `main`, exceto o Docker, que continua pendente.
+- As fases 1 e 2 estão em `main`, incluindo o Docker (`Dockerfile`, `docker-compose.yml` e verificação da imagem no CI).
 - A fase 3 ainda não começou: saída por plataforma, validação das legendas, alternância de cenários, limite do TikTok e Postiz só em rascunho.
-- Não comeces a fase 3 nem o Docker sem o Manuel pedir.
+- Não comeces a fase 3 sem o Manuel pedir.
 - Os IDs antigos de pastas do Drive continuam no histórico do git, no commit inicial. Não os copies para ficheiros novos.
 
 ## Comandos
@@ -48,3 +48,5 @@ Repositório: https://github.com/Manuhps/drive2social
 - `pytest -v`
 - `ruff check .`
 - `pip-audit -r requirements.txt`
+- `docker build -t drive2social .`
+- `docker compose run --rm drive2social --stats`

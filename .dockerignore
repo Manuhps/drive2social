@@ -1,0 +1,42 @@
+# Ficheiros excluídos do contexto de build do Docker.
+# Objetivo: a imagem fica pequena e nenhum segredo ou dado local entra nela.
+
+# Histórico e configuração do git e do CI
+.git
+.gitignore
+.github
+
+# Segredos e credenciais (nunca entram na imagem; são montados em execução)
+.env
+.env.*
+credentials.json
+config/token.json
+
+# Configuração real dos clientes (contém IDs de pastas do Google Drive)
+config/clients.json
+
+# Dados gerados em execução (montados como volumes quando se usa o Compose)
+database/
+outputs/
+temp_videos/
+temp_*.mp4
+sample_video.mp4
+
+# Ambientes virtuais e caches de Python
+.venv/
+venv/
+# Em qualquer subpasta (agent/, config/, nodes/, ...)
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.ruff_cache/
+*.egg-info/
+
+# Testes e documentação (não são precisos para correr a pipeline)
+tests/
+docs/
+
+# Ficheiros do repositório que não são usados dentro do contentor
+AGENTS.md
+README.md
+LICENSE

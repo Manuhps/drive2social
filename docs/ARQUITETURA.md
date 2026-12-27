@@ -149,3 +149,17 @@ stateDiagram-v2
 - Ordenação das publicações principais por cenário visual, para não saírem seguidas no mesmo cenário.
 - Simulação da janela deslizante de 24 horas antes de agendar (máximo de 15 publicações no TikTok).
 - Criação de publicações no Postiz só em modo rascunho, com verificação do estado real depois de criar e deduplicação contra o registo local.
+
+## 9. Execução em contentor (Docker)
+
+A Fase 2 inclui agora a execução em Docker (`Dockerfile`, `docker-compose.yml` e `.dockerignore`).
+
+- **Imagem:** `python:3.11-slim`. As dependências são instaladas a partir do `requirements.txt` antes de copiar o código, para aproveitar a cache de camadas. `ENTRYPOINT ["python", "main.py"]` e `CMD ["--stats"]`: os argumentos do `docker run` ou do `docker compose run` passam diretamente para a CLI.
+- **Utilizador sem privilégios:** o processo corre como `appuser` (sem shell de login). O CI verifica que o UID não é 0.
+- **Segredos fora da imagem:** o `.dockerignore` exclui `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/`, `outputs/`, testes e caches. Estes ficheiros só entram em execução, montados pelo Compose.
+- **Persistência:** `./database` e `./outputs` são montados em `/app/database` e `/app/outputs`. Os MP4 temporários `temp_<cliente>_<id>.mp4` são escritos em `/app` (pasta de trabalho), que é gravável pelo processo e descartada no fim do contentor.
+- **OAuth:** o primeiro login abre um browser, por isso `config/token.json` é gerado uma vez fora do contentor. Depois é montado em leitura e escrita, para o `google-auth` o renovar sozinho; `credentials.json` e `config/clients.json` são montados só em leitura.
+- **Permissões em Linux:** os bind mounts mantêm o dono do anfitrião. Se esse dono não for o `appuser`, o Compose aceita `DOCKER_UID` e `DOCKER_GID` para correr com o UID/GID do utilizador; `/app` tem permissões 1777 com sticky bit para esse caso, sem permitir alterar o código, que pertence ao root.
+- **Variáveis de ambiente:** o `.env` é opcional no Compose (`required: false`); as variáveis reais do ambiente têm prioridade sobre o `.env`.
+
+Estado das fases: a Fase 2 está concluída, incluindo o Docker. A Fase 3 (saída por plataforma, validação das legendas, alternância de cenários, limite do TikTok e Postiz só em rascunho) ainda não começou.
