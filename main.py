@@ -23,6 +23,7 @@ from nodes.deliver_content import deliver_content_node
 from nodes.fetch_video import fetch_video_node, get_unprocessed_videos_list
 from nodes.generate_description import generate_description_node
 from storage import db
+from utils.llm import ConfigLLMInvalida, validar_config_llm
 from utils.logging_config import configurar_logging
 
 logger = logging.getLogger("drive2social")
@@ -95,11 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--client", action="append", metavar="NOME",
                         help="Processa só este cliente (pode repetir-se). Por defeito: todos os ativos.")
     parser.add_argument("--dry-run", action="store_true",
-                        help="Mostra os vídeos que seriam processados, sem descarregar, chamar o Gemini nem gravar nada.")
+                        help="Mostra os vídeos que seriam processados, sem descarregar, chamar o modelo nem gravar nada.")
     parser.add_argument("--retry-failed", action="store_true",
                         help="Processa só os vídeos em estado 'error' na base de dados.")
     parser.add_argument("--stats", action="store_true",
-                        help="Mostra o número de vídeos por cliente e estado e termina (sem Drive nem Gemini).")
+                        help="Mostra o número de vídeos por cliente e estado e termina (sem Drive nem modelo).")
     parser.add_argument("--log-format", choices=["text", "json"], default=None,
                         help="Formato dos logs (por defeito LOG_FORMAT ou 'text').")
     parser.add_argument("--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], default=None,
@@ -171,6 +172,15 @@ def run(args) -> int:
         return SAIDA_CONFIG
 
     logger.info("%d cliente(s) selecionado(s)", len(clientes), extra={"stage": "config"})
+
+    # O --dry-run não chama o modelo; nas outras execuções a configuração do LLM falha logo no arranque
+    if not args.dry_run:
+        try:
+            config_llm = validar_config_llm()
+        except ConfigLLMInvalida as e:
+            logger.error(str(e), extra={"stage": "config"})
+            return SAIDA_CONFIG
+        logger.info("Fornecedor de LLM: %s (%s)", config_llm["fornecedor"], config_llm["modelo"], extra={"stage": "config"})
 
     # No --dry-run a base de dados não é criada nem alterada
     if not args.dry_run:

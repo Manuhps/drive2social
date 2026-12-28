@@ -42,5 +42,5 @@ USER appuser
 
 # Os argumentos passados ao contentor vão diretamente para a CLI (ex.: --dry-run, --client loja)
 ENTRYPOINT ["python", "main.py"]
-# Por defeito mostra só o resumo da base de dados (não precisa de Drive nem de Gemini)
+# Por defeito mostra só o resumo da base de dados (não precisa de Drive nem do modelo)
 CMD ["--stats"]

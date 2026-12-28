@@ -1,6 +1,6 @@
 # drive2social (d2s)
 
-Pipeline em Python com LangGraph e SQLite. Lê vídeos MP4 da pasta do Google Drive de cada cliente, gera uma descrição com o Gemini e guarda o estado de cada vídeo.
+Pipeline em Python com LangGraph e SQLite. Lê vídeos MP4 da pasta do Google Drive de cada cliente, gera legendas com um modelo multimodal configurável e guarda o estado de cada vídeo.
 Repositório: https://github.com/Manuhps/drive2social
 
 ## Comunicação
@@ -32,7 +32,7 @@ Repositório: https://github.com/Manuhps/drive2social
 
 ## Testes e verificação
 - Não apagues nem desatives testes que falhem para a verificação passar.
-- Os testes usam mocks e uma base SQLite temporária. Não chamem o Drive nem o Gemini reais.
+- Os testes usam mocks e uma base SQLite temporária. Não chamem o Drive nem as APIs de LLM reais.
 - Corre `pytest`, `ruff check .` e `pip-audit -r requirements.txt`.
 - Diz o que passou, o que falhou e o que não foi testado.
 
