@@ -54,6 +54,8 @@ def test_prompt_context_e_limite_chegam_ao_grafo(clientes):
         main.main([])
     assert lista.call_args.kwargs["limit"] == 2
     assert app.invoke.call_args.args[0]["prompt_context"] == "Café"
+    assert app.invoke.call_args.args[0]["post_kind"] == "principal"
+    assert app.invoke.call_args.args[0]["platforms"] == ["instagram", "facebook", "tiktok", "youtube_shorts"]
 
 
 def test_config_invalida_devolve_codigo_2(clientes, caplog):
@@ -79,3 +81,4 @@ def test_grafo_real_com_nos_simulados():
         resultado, _tempo = main.process_single_video(app, "c", "pasta_1", {"id": "v1", "name": "a.mp4"}, "ctx")
     assert ordem == ["fetch", "gen", "deliver"]
     assert resultado["final_description"] == "ok" and resultado["error"] is None and resultado["prompt_context"] == "ctx"
+    assert resultado["post_kind"] == "principal"

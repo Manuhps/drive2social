@@ -145,3 +145,18 @@ def test_argumento_invalido_sai_com_erro():
     with pytest.raises(SystemExit) as saida:
         main.main(["--log-format", "xml"])
     assert saida.value.code == 2
+
+
+def test_post_kind_da_cli_chega_ao_grafo(ambiente):
+    app = _app_ok()
+    with mock.patch.object(main, "build_app", return_value=app), \
+         mock.patch.object(main, "get_unprocessed_videos_list", return_value=[{"id": "v1", "name": "a.mp4"}]):
+        assert main.main(["--client", "loja", "--post-kind", "teste"]) == 0
+    estado = app.invoke.call_args.args[0]
+    assert estado["post_kind"] == "teste"
+
+
+def test_post_kind_invalido_sai_com_erro():
+    with pytest.raises(SystemExit) as saida:
+        main.main(["--post-kind", "rascunho"])
+    assert saida.value.code == 2

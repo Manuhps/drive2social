@@ -4,7 +4,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
-Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google Drive** com vídeos MP4. O **LangGraph** processa cada vídeo novo, o **Gemini** analisa imagem e áudio e gera uma descrição curta em português de Portugal, e uma base de dados **SQLite** guarda o estado de cada vídeo para não repetir os já tratados e voltar a tentar os que falharam. Inclui CLI, validação da configuração com Pydantic, retries com backoff, logging estruturado, 130 testes com mocks e CI no GitHub Actions.
+Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google Drive** com vídeos MP4. O **LangGraph** processa cada vídeo novo, o **Gemini** analisa imagem e áudio e gera legendas por plataforma em português de Portugal, e uma base de dados **SQLite** guarda o estado de cada vídeo para não repetir os já tratados e voltar a tentar os que falharam. Inclui CLI, validação da configuração e das legendas com Pydantic, retries com backoff, logging estruturado, testes com mocks e CI no GitHub Actions.
 
 > Projeto de portfólio de backend e IA aplicada. A descrição gerada é um rascunho: deve ser revista antes de publicar.
 
@@ -28,8 +28,8 @@ O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a p
 1. **Entrada:** `python main.py` lê o `config/clients.json` e valida-o com Pydantic (um erro para a execução logo no arranque).
 2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
 3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
-4. **generate_description:** envia o vídeo ao Gemini, espera o processamento com timeout e gera a legenda; o ficheiro remoto é sempre apagado.
-5. **deliver_content:** grava o `.txt` em `outputs/`, envia-o para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
+4. **generate_description:** envia o vídeo ao Gemini, espera o processamento com timeout e pede JSON com o cenário visual e uma legenda por plataforma ativa; valida o resultado e, se houver `legal_note`, acrescenta-a no fim. O ficheiro remoto é sempre apagado.
+5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
 6. **Transversal:** chamadas ao Drive e ao Gemini com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
 Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
@@ -45,17 +45,19 @@ drive2social/
 │   ├── settings.py             # Leitura do .env e cliente Gemini
 │   ├── schemas.py              # Validação do clients.json com Pydantic v2
 │   ├── validation.py           # Validação de IDs e proteção contra path traversal
+│   ├── prompt_legendas.txt     # Prompt de sistema fixo das legendas
 │   └── clients.example.json    # Exemplo de configuração de clientes
 ├── nodes/
 │   ├── fetch_video.py          # Autenticação, listagem paginada e download do Drive
-│   ├── generate_description.py # Análise do vídeo e geração da descrição
-│   └── deliver_content.py      # Gravação, upload, estado e limpeza
+│   ├── generate_description.py # Análise do vídeo e geração das legendas por plataforma
+│   └── deliver_content.py      # Gravação do .txt/.json, upload, estado e limpeza
 ├── utils/
+│   ├── content.py              # Validação determinística das legendas e do cenário
 │   ├── logging_config.py       # Logging estruturado (texto ou JSON) com máscara de segredos
 │   └── retry.py                # Retries com backoff exponencial (tenacity)
 ├── storage/
 │   └── db.py                   # SQLite: esquema, máquina de estados e migração do JSON antigo
-├── tests/                      # 130 testes pytest, só com mocks e SQLite temporário
+├── tests/                      # Testes pytest, só com mocks e SQLite temporário
 ├── docs/
 │   ├── ARQUITETURA.md          # Documentação técnica
 │   ├── arquitetura.drawio      # Diagrama editável (draw.io)
@@ -71,7 +73,7 @@ drive2social/
 
 Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/` (base de dados SQLite e o antigo `processed_videos.json`, se existir) e `outputs/`.
 
-**Planeado (ainda não existe):** saída por plataforma e integração com o Postiz. Ver [Roadmap](#roadmap).
+**Já existe (Fase 3a):** saída estruturada por plataforma, validação das legendas e sinalização de cenário repetido. **Ainda não existe:** limite de 24 horas do TikTok, agendamento e Postiz. Ver [Roadmap](#roadmap).
 
 ## Instalação e configuração
 
@@ -111,9 +113,18 @@ Exemplo de `config/clients.json`:
 |---|---|---|
 | `name` | Sim | Nome do cliente (o antigo `client_name` continua a ser aceite) |
 | `drive_folder_id` | Sim | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`) |
-| `prompt_context` | Não | Contexto extra para o prompt (tom, produto, público) |
+| `prompt_context` | Não | Contexto extra para o prompt (tom, produto, público). O contexto prevalece sobre as regras gerais de estilo, mas a validação determinística continua a aplicar-se |
 | `active` | Não (`true`) | `false` exclui o cliente das execuções |
 | `max_videos_per_run` | Não (5) | Máximo de vídeos por execução (>= 1) |
+| `platforms` | Não (as 4) | `instagram`, `facebook`, `tiktok`, `youtube_shorts` |
+| `allow_hashtags` | Não (`false`) | Se `true`, o prompt permite hashtags e a validação deixa de as rejeitar |
+| `allow_emojis` | Não (`false`) | Se `true`, o prompt permite emojis e a validação deixa de os rejeitar |
+| `post_kind` | Não (`principal`) | `principal` ou `teste`. A CLI `--post-kind` sobrepõe este valor |
+| `legal_note` | Não | Nota legal acrescentada pelo código no fim de cada legenda, sem alterações. O Gemini não a deve escrever |
+
+O prompt de sistema das legendas está em [`config/prompt_legendas.txt`](config/prompt_legendas.txt). O formato JSON (`scenario` e só as plataformas ativas) é definido pelo código, não por esse ficheiro. Os placeholders são substituídos sem `str.format`, para o contexto do cliente poder conter chavetas.
+
+No `prompt_context` convém indicar: área de negócio, público, tom, chamada para ação permitida, regras por plataforma, exemplos de legendas aprovadas e informação confirmada de produtos. Uma frase solta no contexto **não** liga hashtags nem emojis: isso só acontece com `allow_hashtags` e `allow_emojis`.
 
 O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema para a execução com uma mensagem clara e código de saída 2.
 
@@ -126,6 +137,7 @@ O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema p
 | `python main.py --dry-run` | Lista os vídeos que seriam processados, sem descarregar, chamar o Gemini nem gravar nada |
 | `python main.py --retry-failed` | Processa só os vídeos em estado `error` na base de dados |
 | `python main.py --stats` | Resumo de vídeos por cliente e estado (sem Drive nem Gemini) |
+| `python main.py --post-kind teste` | Sobrepõe o tipo de publicação de todos os clientes desta execução |
 | `python main.py --log-format json --log-level DEBUG` | Sobrepõe `LOG_FORMAT` e `LOG_LEVEL` |
 | `pytest -v` | Corre os testes (sem chamadas a APIs reais) |
 | `ruff check .` | Lint |
@@ -170,7 +182,7 @@ O que o `docker-compose.yml` monta:
 |---|---|---|---|
 | `.env` | variáveis de ambiente | opcional | `GEMINI_API_KEY` e restantes variáveis |
 | `./database` | `/app/database` | leitura e escrita | A base SQLite persiste entre execuções |
-| `./outputs` | `/app/outputs` | leitura e escrita | Descrições `.txt` geradas |
+| `./outputs` | `/app/outputs` | leitura e escrita | Legendas `.txt` e pacotes `.json` gerados |
 | `./config/clients.json` | `/app/config/clients.json` | só leitura | Configuração dos clientes |
 | `./credentials.json` | `/app/credentials.json` | só leitura | Credenciais OAuth da app Google |
 | `./config/token.json` | `/app/config/token.json` | leitura e escrita | O `google-auth` renova o token expirado e grava-o de volta |
@@ -219,7 +231,9 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 **Limitações atuais**
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
-- Só uma descrição genérica por vídeo; ainda não há versões por plataforma nem validação automática das regras de escrita.
+- As legendas são um rascunho validado em código; a revisão humana continua a ser necessária.
+- A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
+- O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).
 
 ## Roadmap
@@ -233,9 +247,9 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - ~~**Docker**~~ (feito: `Dockerfile`, `docker-compose.yml` e `.dockerignore`; o token OAuth é gerado uma vez fora do contentor e montado em leitura e escrita).
 
 **Fase 3: IA e integração**
-- Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).
-- Validador de regras de escrita ou *LLM-as-a-Judge* com aresta condicional no LangGraph para regenerar quando falha.
-- Alternância de cenários visuais nas publicações principais.
+- ~~Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts)~~ (feito na Fase 3a: JSON validado, `.txt` e `.json`).
+- ~~Validador determinístico das regras de escrita~~ (feito: `utils/content.py`; se falhar, o vídeo fica em `error`). Ainda não há regeneração automática com *LLM-as-a-Judge*.
+- ~~Sinalização de cenário repetido nas publicações principais~~ (feito: `scenario_repeats_last`; não bloqueia). A alternância ativa de cenários ainda não existe.
 - Simulação da janela deslizante de 24 horas antes de agendar (limite de 15 publicações por 24 horas no TikTok).
 - Integração opcional com o **Postiz**, só em modo rascunho.
 

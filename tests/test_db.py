@@ -126,6 +126,51 @@ def test_migracao_json_em_falta_ou_invalido(db_isolada, tmp_path, conteudo):
     assert DB.get_stats() == {}
 
 
+def test_migracao_post_kind_idempotente(tmp_path, monkeypatch):
+    # Base antiga sem a coluna post_kind: a migração acrescenta-a e pode repetir-se.
+    caminho = tmp_path / "antiga.db"
+    conn = sqlite3.connect(caminho)
+    conn.execute(
+        "CREATE TABLE videos (video_id TEXT PRIMARY KEY, client_name TEXT NOT NULL, file_name TEXT, "
+        "drive_folder_id TEXT, state TEXT NOT NULL, scenario TEXT, caption_text TEXT, local_output_path TEXT, "
+        "drive_txt_id TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL)"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(DB, "_db_path", None)
+    DB.init_db(str(caminho))
+    DB.init_db(str(caminho))
+    with DB._ligacao() as c:
+        colunas = {linha[1] for linha in c.execute("PRAGMA table_info(videos)")}
+    assert "post_kind" in colunas and "scenario" in colunas and "drafted_order" in colunas
+
+
+def test_grava_scenario_e_post_kind(db_isolada):
+    DB.mark_caption_drafted("v1", "txt", None, None, client_name="loja", scenario="carro", post_kind="principal")
+    registo = DB.get_video("v1")
+    assert registo["scenario"] == "carro" and registo["post_kind"] == "principal"
+
+
+def test_ultimo_cenario_principal_ignora_teste(db_isolada):
+    DB.mark_caption_drafted("v1", "t", None, None, client_name="loja", scenario="carro", post_kind="principal")
+    DB.mark_caption_drafted("v2", "t", None, None, client_name="loja", scenario="rua", post_kind="teste")
+    assert DB.ultimo_cenario_principal("loja") == "carro"
+    assert DB.ultimo_cenario_principal("loja", excluir_video_id="v1") is None
+    assert DB.listar_cenarios_cliente("loja") == ["carro", "rua"]
+
+
+def test_ultimo_cenario_deterministico_no_mesmo_segundo(db_isolada, monkeypatch):
+    # Duas entregas no mesmo segundo: a ordem fica definida por drafted_order, não pelo relógio.
+    monkeypatch.setattr(DB, "_agora", lambda: "2026-12-28T12:00:00+00:00")
+    DB.mark_caption_drafted("v1", "t", None, None, client_name="loja", scenario="carro", post_kind="principal")
+    DB.mark_caption_drafted("v2", "t", None, None, client_name="loja", scenario="rua", post_kind="principal")
+    assert DB.get_video("v1")["updated_at"] == DB.get_video("v2")["updated_at"]
+    assert DB.get_video("v1")["drafted_order"] == 1
+    assert DB.get_video("v2")["drafted_order"] == 2
+    assert DB.ultimo_cenario_principal("loja") == "rua"
+
+
 def test_concorrencia_10_threads(db_isolada):
     # 10 threads a escrever ao mesmo tempo no mesmo ficheiro: sem "database is locked"
     erros = []

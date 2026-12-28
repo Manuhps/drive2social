@@ -7,7 +7,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "langgraph>=1.0,<2",
-    "google-genai>=1.0,<4",
+    "google-genai>=1.22.0,<4",
     "google-api-python-client>=2.100,<3",
     "google-auth-oauthlib>=1.2,<2",
     "google-auth-httplib2>=0.2,<1",
@@ -28,6 +28,10 @@ dev = [
 # Pacotes do projeto (o main.py corre diretamente na raiz)
 packages = ["agent", "config", "nodes", "storage", "utils"]
 py-modules = ["main"]
+
+[tool.setuptools.package-data]
+# O template do prompt e o exemplo de clientes têm de ir no pacote instalado
+config = ["prompt_legendas.txt", "clients.example.json"]
 
 [tool.ruff]
 line-length = 140

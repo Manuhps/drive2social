@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS videos (
     drive_txt_id TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
+    post_kind TEXT,
+    drafted_order INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -129,7 +131,23 @@ def init_db(db_path: str | None = None) -> str:
     os.makedirs(pasta, exist_ok=True)
     with _ligacao() as conn:
         conn.executescript(_SCHEMA)
+        _migrar_colunas(conn)
     return caminho
+
+
+def _migrar_colunas(conn: sqlite3.Connection) -> None:
+    """
+    Migração segura e idempotente para bases já existentes.
+    A coluna scenario já existia; post_kind e drafted_order podem faltar em ficheiros antigos.
+    """
+    colunas = {linha[1] for linha in conn.execute("PRAGMA table_info(videos)")}
+    if "post_kind" not in colunas:
+        conn.execute("ALTER TABLE videos ADD COLUMN post_kind TEXT")
+        logger.info("Migração SQLite: coluna post_kind adicionada à tabela videos", extra={"stage": "db"})
+    if "drafted_order" not in colunas:
+        # Ordem de entrega por cliente: desempata quando duas marcações caem no mesmo segundo.
+        conn.execute("ALTER TABLE videos ADD COLUMN drafted_order INTEGER")
+        logger.info("Migração SQLite: coluna drafted_order adicionada à tabela videos", extra={"stage": "db"})
 
 
 def migrate_from_legacy_json(json_path: str) -> int:
@@ -199,17 +217,28 @@ def record_discovered(video_id: str, client_name: str, file_name: str | None, dr
 
 
 def mark_caption_drafted(video_id: str, caption_text: str, local_output_path: str | None,
-                         drive_txt_id: str | None, client_name: str = "desconhecido") -> None:
+                         drive_txt_id: str | None, client_name: str = "desconhecido",
+                         scenario: str | None = None, post_kind: str | None = None) -> None:
     """Marca o vídeo como "caption_drafted" (descrição entregue) e limpa o último erro."""
     agora = _agora()
     with _ligacao() as conn:
+        # Número crescente por cliente: a última principal não depende só do relógio ao segundo.
+        atual = conn.execute(
+            "SELECT COALESCE(MAX(drafted_order), 0) FROM videos WHERE client_name = ?",
+            (client_name,),
+        ).fetchone()[0]
+        ordem = int(atual) + 1
         conn.execute(
             "INSERT INTO videos (video_id, client_name, state, caption_text, local_output_path, drive_txt_id, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "scenario, post_kind, drafted_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(video_id) DO UPDATE SET state = excluded.state, caption_text = excluded.caption_text, "
             "local_output_path = excluded.local_output_path, drive_txt_id = excluded.drive_txt_id, "
+            "scenario = COALESCE(excluded.scenario, videos.scenario), "
+            "post_kind = COALESCE(excluded.post_kind, videos.post_kind), "
+            "drafted_order = excluded.drafted_order, "
             "last_error = NULL, updated_at = excluded.updated_at",
-            (video_id, client_name, VideoState.CAPTION_DRAFTED, caption_text, local_output_path, drive_txt_id, agora, agora),
+            (video_id, client_name, VideoState.CAPTION_DRAFTED, caption_text, local_output_path, drive_txt_id,
+             scenario, post_kind, ordem, agora, agora),
         )
 
 
@@ -265,6 +294,40 @@ def get_stats_by_client() -> dict:
     for r in linhas:
         resultado.setdefault(r["client_name"], {})[r["state"]] = r["total"]
     return resultado
+
+
+def listar_cenarios_cliente(client_name: str) -> list[str]:
+    """Cenários já usados por este cliente (etiquetas normalizadas), para o Gemini as reutilizar."""
+    with _ligacao() as conn:
+        linhas = conn.execute(
+            "SELECT DISTINCT scenario FROM videos "
+            "WHERE client_name = ? AND scenario IS NOT NULL AND scenario != '' "
+            "ORDER BY scenario",
+            (client_name,),
+        ).fetchall()
+    return [linha["scenario"] for linha in linhas]
+
+
+def ultimo_cenario_principal(client_name: str, excluir_video_id: str | None = None) -> str | None:
+    """
+    Cenário da última publicação principal já entregue deste cliente.
+    Publicações "teste" e linhas antigas sem post_kind não entram na comparação.
+    """
+    estados = sorted(PROCESSED_STATES)
+    marcadores = ",".join("?" for _ in estados)
+    query = (
+        f"SELECT scenario FROM videos WHERE client_name = ? AND post_kind = ? "
+        f"AND state IN ({marcadores}) AND scenario IS NOT NULL AND scenario != ''"
+    )
+    params: list = [client_name, "principal", *estados]
+    if excluir_video_id:
+        query += " AND video_id != ?"
+        params.append(excluir_video_id)
+    # drafted_order desempata entregas no mesmo segundo; video_id só entra se ainda faltar ordem.
+    query += " ORDER BY COALESCE(drafted_order, 0) DESC, updated_at DESC, created_at DESC, video_id DESC LIMIT 1"
+    with _ligacao() as conn:
+        linha = conn.execute(query, params).fetchone()
+    return linha["scenario"] if linha else None
 
 
 def db_exists() -> bool:

@@ -1,1 +1,1 @@
-"""Utilitários partilhados: logging estruturado e retries com backoff."""
+"""Utilitários partilhados: logging estruturado, retries com backoff e validação das legendas."""

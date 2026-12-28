@@ -4,7 +4,11 @@
     "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_1",
     "prompt_context": "Loja de café de especialidade; tom próximo e informal.",
     "active": true,
-    "max_videos_per_run": 5
+    "max_videos_per_run": 5,
+    "platforms": ["instagram", "facebook", "tiktok", "youtube_shorts"],
+    "allow_hashtags": false,
+    "allow_emojis": false,
+    "post_kind": "principal"
   },
   {
     "name": "cliente_exemplo_2",

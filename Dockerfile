@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY agent/ agent/
 COPY config/ config/
+# config/prompt_legendas.txt entra com a pasta config/ (prompt de sistema das legendas)
 COPY nodes/ nodes/
 COPY storage/ storage/
 COPY utils/ utils/
