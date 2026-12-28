@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import os
+import threading
 
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
@@ -12,6 +13,23 @@ from utils.retry import executar_com_retry
 logger = logging.getLogger(__name__)
 
 OUTPUTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
+
+# Um lock por cliente: no pipeline real, até 5 vídeos do mesmo cliente correm em paralelo.
+# A leitura do último cenário principal e a marcação caption_drafted têm de ficar ordenadas,
+# senão dois vídeos do mesmo cenário podem ambos sair sem scenario_repeats_last.
+_locks_entrega: dict[str, threading.Lock] = {}
+_locks_entrega_meta = threading.Lock()
+
+
+def _lock_entrega_cliente(client_name: str) -> threading.Lock:
+    """Devolve o lock de entrega deste cliente, criando-o na primeira utilização."""
+    chave = nome_cliente_seguro(client_name)
+    with _locks_entrega_meta:
+        lock = _locks_entrega.get(chave)
+        if lock is None:
+            lock = threading.Lock()
+            _locks_entrega[chave] = lock
+        return lock
 
 
 def _upload_txt_to_drive(drive_folder_id: str, client_name: str, base_name: str, text_content: str) -> str | None:
@@ -118,31 +136,33 @@ def deliver_content_node(state: AgentState) -> dict:
         output_file_path = caminho_dentro_de(output_dir, f"{base_name}.txt")
         json_file_path = caminho_dentro_de(output_dir, f"{base_name}.json")
 
-        # Sinaliza repetição de cenário só para publicações principais; não bloqueia.
-        # A consulta e a gravação do estado não são uma única transação: ver docs/ARQUITETURA.md.
-        repeats = False
-        if pacote:
-            repeats = _cenario_repete_ultimo(client_name, post_kind, scenario, video_file_id)
-            pacote = {**pacote, "scenario_repeats_last": repeats, "post_kind": post_kind, "scenario": scenario}
-            final_description = formatar_txt(pacote)
-            with open(json_file_path, "w", encoding="utf-8") as f:
-                json.dump(pacote, f, ensure_ascii=False, indent=2)
-                f.write("\n")
+        # Serializa a entrega por cliente: fetch e Gemini continuam em paralelo;
+        # só a sinalização do cenário e o registo ficam ordenados.
+        with _lock_entrega_cliente(client_name):
+            # Sinaliza repetição de cenário só para publicações principais; não bloqueia.
+            repeats = False
+            if pacote:
+                repeats = _cenario_repete_ultimo(client_name, post_kind, scenario, video_file_id)
+                pacote = {**pacote, "scenario_repeats_last": repeats, "post_kind": post_kind, "scenario": scenario}
+                final_description = formatar_txt(pacote)
+                with open(json_file_path, "w", encoding="utf-8") as f:
+                    json.dump(pacote, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
 
-        with open(output_file_path, 'w', encoding='utf-8') as f:
-            f.write(final_description)
+            with open(output_file_path, 'w', encoding='utf-8') as f:
+                f.write(final_description)
 
-        # 4. Enviar o texto para a pasta de origem no Google Drive
-        drive_txt_id = None
-        if drive_folder_id:
-            drive_txt_id = _upload_txt_to_drive(drive_folder_id, client_name, base_name, final_description)
+            # 4. Enviar o texto para a pasta de origem no Google Drive
+            drive_txt_id = None
+            if drive_folder_id:
+                drive_txt_id = _upload_txt_to_drive(drive_folder_id, client_name, base_name, final_description)
 
-        # 5. Só agora, com tudo entregue, registar o vídeo como "caption_drafted"
-        if video_file_id:
-            db.mark_caption_drafted(
-                video_file_id, final_description, output_file_path, drive_txt_id,
-                client_name=client_name, scenario=scenario, post_kind=post_kind,
-            )
+            # 5. Só agora, com tudo entregue, registar o vídeo como "caption_drafted"
+            if video_file_id:
+                db.mark_caption_drafted(
+                    video_file_id, final_description, output_file_path, drive_txt_id,
+                    client_name=client_name, scenario=scenario, post_kind=post_kind,
+                )
 
         # Resumo curto (sem despejar a descrição completa nos logs)
         logger.info("%s entregue (%d caracteres)", original_filename, len(final_description),

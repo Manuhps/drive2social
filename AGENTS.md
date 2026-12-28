@@ -38,7 +38,7 @@ Repositório: https://github.com/Manuhps/drive2social
 
 ## Estado do projeto
 - As fases 1 e 2 estão em `main`, incluindo o Docker (`Dockerfile`, `docker-compose.yml` e verificação da imagem no CI).
-- A Fase 3a (saída por plataforma, validação das legendas e sinalização de cenário) está implementada nesta linha de trabalho; o merge depende do Manuel.
+- A Fase 3a inclui a saída por plataforma, a validação das legendas e a sinalização de cenário.
 - O resto da Fase 3 ainda não começou: limite de 24h do TikTok, agendamento e Postiz só em rascunho.
 - Não comeces o resto da Fase 3 sem o Manuel pedir.
 - Os IDs antigos de pastas do Drive continuam no histórico do git, no commit inicial. Não os copies para ficheiros novos.

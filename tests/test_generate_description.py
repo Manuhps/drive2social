@@ -55,6 +55,8 @@ def test_sucesso_devolve_descricao_e_apaga_remoto(video):
     cliente = _cliente(texto="  " + _json() + "  ")
     with mock.patch.object(G, "gemini_client", cliente):
         estado = G.generate_description_node({"client_name": "c", "video_path": video})
+    assert "error" not in estado
+    assert set(estado) == {"final_description", "content_package", "scenario", "post_kind"}
     assert estado["scenario"] == "escritorio"
     assert estado["post_kind"] == "principal"
     assert estado["content_package"]["captions"]["instagram"] == LEGENDA
@@ -69,6 +71,8 @@ def test_retry_em_server_error_e_depois_sucesso(video):
     cliente.models.generate_content.side_effect = [genai_errors.ServerError(503, {}), resposta]
     with mock.patch.object(G, "gemini_client", cliente):
         estado = G.generate_description_node({"client_name": "c", "video_path": video})
+    assert "error" not in estado
+    assert set(estado) == {"final_description", "content_package", "scenario", "post_kind"}
     assert estado["content_package"]["captions"]["instagram"] == LEGENDA
     assert cliente.models.generate_content.call_count == 2
 
@@ -98,8 +102,8 @@ def test_prompt_context_vai_para_o_prompt(video):
     with mock.patch.object(G, "gemini_client", cliente), mock.patch.object(G.types, "GenerateContentConfig") as cfg:
         G.generate_description_node({"client_name": "c", "video_path": video, "prompt_context": "Loja de café"})
     prompt = cfg.call_args.kwargs["system_instruction"]
-    assert "Contexto do cliente:" in prompt
-    assert "Loja de café" in prompt
+    # O texto do cliente tem de aparecer no bloco do título, não só algures no prompt.
+    assert "Contexto do cliente:\nCliente: c\nLoja de café" in prompt
 
 
 def test_timeout_no_polling(video):

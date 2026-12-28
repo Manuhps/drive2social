@@ -47,7 +47,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 
 **`generate_description_node`** (`nodes/generate_description.py`)
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
-- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, pede JSON estruturado (`response_mime_type=application/json` e `response_json_schema`) com retries em falhas transitórias (ver secção 5).
+- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, pede JSON estruturado (`response_mime_type=application/json` e `response_json_schema`) com retries em falhas transitórias (ver secção 5). `response_json_schema` em `GenerateContentConfig` existe desde `google-genai` 1.22.0.
 - O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas.
 - O contexto do cliente prevalece sobre as regras gerais de estilo do template. A validação determinística em `utils/content.py` continua a aplicar-se: um contexto que peça hashtags não as autoriza se `allow_hashtags` for falso.
 - A nota legal (`legal_note`) é acrescentada pelo código no fim de cada legenda. Não conta para o limite de frases; o total final tem de respeitar o limite de caracteres da plataforma.
@@ -69,7 +69,8 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - O objeto de serviço do Drive é criado por chamada, porque não é seguro partilhá-lo entre threads.
 - `storage/db.py` usa um lock global e uma ligação curta por operação, com `PRAGMA journal_mode=WAL` e `PRAGMA foreign_keys=ON`. Há um teste com 10 threads a escrever em simultâneo.
 - Os ficheiros temporários incluem o ID do vídeo, por isso não colidem.
-- A consulta do último cenário principal e a marcação `caption_drafted` não são uma única transação. Com até 5 vídeos em paralelo, dois vídeos podem ler o mesmo cenário anterior antes de qualquer um ficar gravado; ambos podem sair com `scenario_repeats_last: false` mesmo que partilhem o cenário. A sinalização garante o aviso quando a última principal já estava persistida no momento da entrega, não uma serialização global dos cenários.
+- A descarga e o Gemini continuam em paralelo. A entrega é serializada por cliente: a leitura do último cenário principal, a gravação do `.txt`/`.json` e a marcação `caption_drafted` acontecem uma de cada vez para o mesmo cliente. Assim, o segundo vídeo do mesmo cenário vê o primeiro já registado e fica com `scenario_repeats_last: true`. A repetição continua só a ser sinalizada.
+- `drafted_order` cresce por cliente em cada `caption_drafted`. Se duas entregas caírem no mesmo segundo, a última principal é a de maior `drafted_order`, não um empate no relógio.
 
 ## 5. Idempotência e erros
 
@@ -125,7 +126,7 @@ A API pública do Postiz (`GET /public/v1/posts`) devolve datas e estados das pu
 
 | Tabela | Campos |
 |---|---|
-| `videos` | `video_id` (PK), `client_name`, `file_name`, `drive_folder_id`, `state`, `scenario`, `caption_text`, `local_output_path`, `drive_txt_id`, `attempts`, `last_error`, `post_kind`, `created_at`, `updated_at` |
+| `videos` | `video_id` (PK), `client_name`, `file_name`, `drive_folder_id`, `state`, `scenario`, `caption_text`, `local_output_path`, `drive_txt_id`, `attempts`, `last_error`, `post_kind`, `drafted_order`, `created_at`, `updated_at` |
 | `posts` | `id` (PK), `video_id` (FK com `ON DELETE CASCADE`), `platform`, `postiz_media_url`, `postiz_post_id`, `publish_date`, `state`, `last_error`, `created_at`, `updated_at`, com `UNIQUE(video_id, platform)` |
 
 A tabela `posts` já existe, mas só vai ser usada quando a integração com o Postiz for feita. As datas são gravadas em UTC (ISO 8601).

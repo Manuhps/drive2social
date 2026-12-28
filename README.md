@@ -232,7 +232,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
 - As legendas são um rascunho validado em código; a revisão humana continua a ser necessária.
-- A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. Com vários vídeos em paralelo, dois vídeos podem ambos ver o mesmo cenário anterior se ainda nenhum tiver sido marcado como entregue. A sinalização não bloqueia a entrega.
+- A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
 - O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).
 

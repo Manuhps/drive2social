@@ -196,7 +196,7 @@ def generate_description_node(state: AgentState) -> dict:
                         cenarios_conhecidos=cenarios_conhecidos, legal_note=legal_note,
                     ),
                     temperature=0.7,
-                    # JSON estruturado; o SDK 3.x aceita response_json_schema.
+                    # JSON estruturado; response_json_schema existe em GenerateContentConfig desde google-genai 1.22.0.
                     # Os limites de caracteres não vão no schema: o Gemini ignora-os.
                     response_mime_type="application/json",
                     response_json_schema=schema_gemini(plataformas),
