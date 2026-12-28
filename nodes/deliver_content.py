@@ -1,10 +1,12 @@
 import io
+import json
 import logging
 import os
 
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
 from storage import db
+from utils.content import POST_KIND_PRINCIPAL, formatar_txt
 from utils.retry import executar_com_retry
 
 logger = logging.getLogger(__name__)
@@ -67,10 +69,21 @@ def _registar_erro(video_file_id, motivo: str, client_name: str) -> None:
                      extra={"video_id": video_file_id, "stage": "deliver", "error": str(e)})
 
 
+def _cenario_repete_ultimo(client_name: str, post_kind: str, scenario: str | None, video_id: str | None) -> bool:
+    """
+    True se esta publicação principal repetir o cenário da última principal já entregue.
+    Publicações teste nunca disparam o aviso. Não bloqueia a entrega.
+    """
+    if post_kind != POST_KIND_PRINCIPAL or not scenario:
+        return False
+    ultimo = db.ultimo_cenario_principal(client_name, excluir_video_id=video_id)
+    return bool(ultimo) and ultimo == scenario
+
+
 def deliver_content_node(state: AgentState) -> dict:
     """
     Nó de Entrega.
-    Só grava o .txt, faz upload e marca como "caption_drafted" se não houver erro.
+    Só grava o .txt e o .json, faz upload do .txt e marca como "caption_drafted" se não houver erro.
     Em caso de erro, marca o vídeo como "error" e ele volta a ser tentado na próxima execução.
     """
     client_name = state.get("client_name") or "Desconhecido"
@@ -79,6 +92,9 @@ def deliver_content_node(state: AgentState) -> dict:
     video_file_id = state.get("video_file_id")
     original_filename = state.get("original_filename") or "video.mp4"
     drive_folder_id = state.get("drive_folder_id")
+    pacote = state.get("content_package")
+    post_kind = state.get("post_kind") or (pacote or {}).get("post_kind") or POST_KIND_PRINCIPAL
+    scenario = state.get("scenario") or (pacote or {}).get("scenario")
 
     try:
         # 1. Fluxo saltado por falta de vídeos novos
@@ -95,11 +111,24 @@ def deliver_content_node(state: AgentState) -> dict:
             _registar_erro(video_file_id, motivo, client_name)
             return {"error": motivo}
 
-        # 3. Guardar o .txt local dentro de outputs/<cliente_seguro>/ (sem path traversal)
+        # 3. Guardar o .txt e o .json locais dentro de outputs/<cliente_seguro>/ (sem path traversal)
         base_name = os.path.splitext(os.path.basename(original_filename))[0] or "video"
         output_dir = caminho_dentro_de(OUTPUTS_DIR, nome_cliente_seguro(client_name))
         os.makedirs(output_dir, exist_ok=True)
         output_file_path = caminho_dentro_de(output_dir, f"{base_name}.txt")
+        json_file_path = caminho_dentro_de(output_dir, f"{base_name}.json")
+
+        # Sinaliza repetição de cenário só para publicações principais; não bloqueia.
+        # A consulta e a gravação do estado não são uma única transação: ver docs/ARQUITETURA.md.
+        repeats = False
+        if pacote:
+            repeats = _cenario_repete_ultimo(client_name, post_kind, scenario, video_file_id)
+            pacote = {**pacote, "scenario_repeats_last": repeats, "post_kind": post_kind, "scenario": scenario}
+            final_description = formatar_txt(pacote)
+            with open(json_file_path, "w", encoding="utf-8") as f:
+                json.dump(pacote, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+
         with open(output_file_path, 'w', encoding='utf-8') as f:
             f.write(final_description)
 
@@ -110,13 +139,18 @@ def deliver_content_node(state: AgentState) -> dict:
 
         # 5. Só agora, com tudo entregue, registar o vídeo como "caption_drafted"
         if video_file_id:
-            db.mark_caption_drafted(video_file_id, final_description, output_file_path, drive_txt_id,
-                                    client_name=client_name)
+            db.mark_caption_drafted(
+                video_file_id, final_description, output_file_path, drive_txt_id,
+                client_name=client_name, scenario=scenario, post_kind=post_kind,
+            )
 
         # Resumo curto (sem despejar a descrição completa nos logs)
         logger.info("%s entregue (%d caracteres)", original_filename, len(final_description),
                     extra={"client": client_name, "video_id": video_file_id, "stage": "deliver"})
-        return {}
+        if repeats:
+            logger.info("Cenário repetido face à última publicação principal",
+                        extra={"client": client_name, "video_id": video_file_id, "stage": "deliver"})
+        return {"content_package": pacote} if pacote else {}
     except Exception as e:
         motivo = f"Falha na entrega: {e}"
         _registar_erro(video_file_id, motivo, client_name)

@@ -18,6 +18,10 @@ def test_config_valida_com_campos_opcionais(tmp_path):
     ]))
     assert clientes[0].name == "loja" and clientes[0].max_videos_per_run == 3 and clientes[0].active
     assert clientes[1].active is False and clientes[1].prompt_context is None
+    # Campos novos são retrocompatíveis: um clients.json antigo continua válido.
+    assert clientes[0].platforms == ["instagram", "facebook", "tiktok", "youtube_shorts"]
+    assert clientes[0].allow_hashtags is False and clientes[0].allow_emojis is False
+    assert clientes[0].post_kind == "principal" and clientes[0].legal_note is None
 
 
 def test_compatibilidade_client_name(tmp_path):
@@ -40,6 +44,10 @@ def test_exemplo_versionado_e_valido():
     ({"name": "a", "drive_folder_id": "p1", "max_videos_per_run": 0}, "max_videos_per_run"),
     ({"name": "a", "drive_folder_id": "p1", "prompt_context": "  "}, "prompt_context"),
     ({"name": "a", "drive_folder_id": "p1", "campo_errado": 1}, "campo_errado"),
+    ({"name": "a", "drive_folder_id": "p1", "platforms": []}, "platforms"),
+    ({"name": "a", "drive_folder_id": "p1", "platforms": ["myspace"]}, "platforms"),
+    ({"name": "a", "drive_folder_id": "p1", "post_kind": "rascunho"}, "post_kind"),
+    ({"name": "a", "drive_folder_id": "p1", "legal_note": "  "}, "legal_note"),
 ])
 def test_config_invalida_com_mensagem_clara(tmp_path, cliente, trecho):
     with pytest.raises(ConfigError) as erro:
@@ -69,3 +77,18 @@ def test_ficheiro_em_falta(tmp_path):
 
 def test_modelo_direto():
     assert ClientConfig(name="x", drive_folder_id="p_1").max_videos_per_run is None
+    cliente = ClientConfig(name="x", drive_folder_id="p_1")
+    assert cliente.platforms == ["instagram", "facebook", "tiktok", "youtube_shorts"]
+    assert cliente.allow_hashtags is False and cliente.post_kind == "principal"
+
+
+def test_campos_novos_do_cliente(tmp_path):
+    clientes = load_clients_config(_gravar(tmp_path, [{
+        "name": "loja", "drive_folder_id": "p1",
+        "platforms": ["instagram", "tiktok"],
+        "allow_hashtags": True, "allow_emojis": True,
+        "post_kind": "teste", "legal_note": "IVA incluído.",
+    }]))
+    assert clientes[0].platforms == ["instagram", "tiktok"]
+    assert clientes[0].allow_hashtags is True and clientes[0].legal_note == "IVA incluído."
+    assert clientes[0].post_kind == "teste"

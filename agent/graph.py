@@ -14,3 +14,14 @@ class AgentState(TypedDict):
     error: Optional[str]
     # Contexto opcional do cliente (config/clients.json) acrescentado ao prompt do Gemini
     prompt_context: Optional[str]
+    # Plataformas ativas do cliente (instagram, facebook, tiktok, youtube_shorts)
+    platforms: Optional[list]
+    allow_hashtags: Optional[bool]
+    allow_emojis: Optional[bool]
+    # "principal" ou "teste"; definido pelo Manuel, nunca pelo Gemini
+    post_kind: Optional[str]
+    # Pacote estruturado validado (cenário + legendas) para gravar o .json
+    content_package: Optional[dict]
+    scenario: Optional[str]
+    # Nota legal do cliente, acrescentada pelo código no fim de cada legenda
+    legal_note: Optional[str]

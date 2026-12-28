@@ -10,6 +10,7 @@ import os
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, RootModel, ValidationError, field_validator, model_validator
 
 from config.validation import nome_cliente_seguro, validar_drive_folder_id
+from utils.content import PLATAFORMAS_POR_DEFEITO, PLATAFORMAS_VALIDAS, POST_KIND_PRINCIPAL, POST_KINDS_VALIDOS
 
 
 class ConfigError(Exception):
@@ -28,6 +29,14 @@ class ClientConfig(BaseModel):
     prompt_context: str | None = None
     active: bool = True
     max_videos_per_run: int | None = Field(default=None, ge=1)
+    # Plataformas ativas; por defeito as quatro. Retrocompatível com clients.json antigos.
+    platforms: list[str] = Field(default_factory=lambda: list(PLATAFORMAS_POR_DEFEITO))
+    allow_hashtags: bool = False
+    allow_emojis: bool = False
+    # Quem define o tipo é o Manuel (configuração ou CLI), nunca o Gemini.
+    post_kind: str = POST_KIND_PRINCIPAL
+    # Nota legal opcional: o código acrescenta-a no fim de cada legenda, sem alterações.
+    legal_note: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -46,6 +55,38 @@ class ClientConfig(BaseModel):
     def _contexto_nao_vazio(cls, valor: str | None) -> str | None:
         if valor is not None and not valor:
             raise ValueError("prompt_context não pode ser vazio (remove o campo se não for usado)")
+        return valor
+
+    @field_validator("platforms")
+    @classmethod
+    def _plataformas(cls, valor: list[str]) -> list[str]:
+        if not valor:
+            raise ValueError("platforms não pode ser uma lista vazia")
+        vistas = []
+        for plataforma in valor:
+            nome = plataforma.strip().lower() if isinstance(plataforma, str) else plataforma
+            if nome not in PLATAFORMAS_VALIDAS:
+                raise ValueError(
+                    f"plataforma desconhecida: {plataforma!r}. Usa uma de: {', '.join(PLATAFORMAS_VALIDAS)}"
+                )
+            if nome in vistas:
+                raise ValueError(f"plataforma repetida: {nome}")
+            vistas.append(nome)
+        return vistas
+
+    @field_validator("post_kind")
+    @classmethod
+    def _tipo_publicacao(cls, valor: str) -> str:
+        tipo = valor.strip().lower() if isinstance(valor, str) else valor
+        if tipo not in POST_KINDS_VALIDOS:
+            raise ValueError(f"post_kind inválido: {valor!r}. Usa 'principal' ou 'teste'.")
+        return tipo
+
+    @field_validator("legal_note")
+    @classmethod
+    def _nota_legal(cls, valor: str | None) -> str | None:
+        if valor is not None and not valor:
+            raise ValueError("legal_note não pode ser vazio (remove o campo se não for usado)")
         return valor
 
 

@@ -33,7 +33,9 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 | `drive_folder_id` | `main.py` | Pasta do Drive do cliente |
 | `video_file_id` / `original_filename` | `main.py` | Vídeo a processar |
 | `video_path` | `fetch_video` | Caminho do MP4 temporário local |
-| `final_description` | `generate_description` | Descrição gerada (nunca contém mensagens de erro) |
+| `final_description` | `generate_description` | Texto formatado das legendas (nunca contém mensagens de erro) |
+| `platforms`, `allow_hashtags`, `allow_emojis`, `post_kind`, `legal_note` | `main.py` | Opções do cliente (e `--post-kind` na CLI) |
+| `content_package` / `scenario` | `generate_description` | Pacote estruturado validado e cenário normalizado |
 | `error` | qualquer nó | Motivo da falha; se existir, o vídeo não é marcado como processado |
 
 ## 3. Contratos dos nós
@@ -45,13 +47,17 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 
 **`generate_description_node`** (`nodes/generate_description.py`)
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
-- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, gera a descrição com retries em falhas transitórias (ver secção 5). Se o cliente tiver `prompt_context`, é acrescentado às instruções de sistema.
+- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, pede JSON estruturado (`response_mime_type=application/json` e `response_json_schema`) com retries em falhas transitórias (ver secção 5).
+- O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas.
+- O contexto do cliente prevalece sobre as regras gerais de estilo do template. A validação determinística em `utils/content.py` continua a aplicar-se: um contexto que peça hashtags não as autoriza se `allow_hashtags` for falso.
+- A nota legal (`legal_note`) é acrescentada pelo código no fim de cada legenda. Não conta para o limite de frases; o total final tem de respeitar o limite de caracteres da plataforma.
 - Apaga sempre o ficheiro remoto num `finally`.
-- Saída: `final_description`, ou `error` (timeout, falha de processamento, resposta vazia, servidor indisponível).
+- Saída: `final_description`, `content_package` e `scenario`, ou `error` (timeout, falha de processamento, resposta vazia, JSON inválido, validação falhada, servidor indisponível). As mensagens de erro não incluem o texto das legendas.
 
 **`deliver_content_node`** (`nodes/deliver_content.py`)
 - Com `error` ou descrição vazia: não grava, não envia, não marca.
-- Sem erro: grava `outputs/<cliente_seguro>/<nome>.txt`, envia `<nome>_descricao.txt` para a pasta do cliente e só depois marca o vídeo como `caption_drafted` no SQLite (com a descrição, o caminho local e o ID do `.txt` no Drive).
+- Sem erro: grava `outputs/<cliente_seguro>/<nome>.txt` e `<nome>.json`, envia `<nome>_descricao.txt` para a pasta do cliente e só depois marca o vídeo como `caption_drafted` no SQLite (com o texto, o caminho local, o ID do `.txt` no Drive, o `scenario` e o `post_kind`).
+- Se a publicação for `principal` e o cenário coincidir com o da última principal já entregue do mesmo cliente, o JSON fica com `scenario_repeats_last: true`. A entrega não é bloqueada. Publicações `teste` não entram nesta comparação.
 - Com erro: marca o vídeo como `error`, soma uma tentativa e guarda o motivo em `last_error`.
 - Uma falha no upload devolve `error` e o vídeo não fica marcado.
 - Remove sempre o MP4 temporário num `finally`.
@@ -63,6 +69,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - O objeto de serviço do Drive é criado por chamada, porque não é seguro partilhá-lo entre threads.
 - `storage/db.py` usa um lock global e uma ligação curta por operação, com `PRAGMA journal_mode=WAL` e `PRAGMA foreign_keys=ON`. Há um teste com 10 threads a escrever em simultâneo.
 - Os ficheiros temporários incluem o ID do vídeo, por isso não colidem.
+- A consulta do último cenário principal e a marcação `caption_drafted` não são uma única transação. Com até 5 vídeos em paralelo, dois vídeos podem ler o mesmo cenário anterior antes de qualquer um ficar gravado; ambos podem sair com `scenario_repeats_last: false` mesmo que partilhem o cenário. A sinalização garante o aviso quando a última principal já estava persistida no momento da entrega, não uma serialização global dos cenários.
 
 ## 5. Idempotência e erros
 
@@ -118,7 +125,7 @@ A API pública do Postiz (`GET /public/v1/posts`) devolve datas e estados das pu
 
 | Tabela | Campos |
 |---|---|
-| `videos` | `video_id` (PK), `client_name`, `file_name`, `drive_folder_id`, `state`, `scenario`, `caption_text`, `local_output_path`, `drive_txt_id`, `attempts`, `last_error`, `created_at`, `updated_at` |
+| `videos` | `video_id` (PK), `client_name`, `file_name`, `drive_folder_id`, `state`, `scenario`, `caption_text`, `local_output_path`, `drive_txt_id`, `attempts`, `last_error`, `post_kind`, `created_at`, `updated_at` |
 | `posts` | `id` (PK), `video_id` (FK com `ON DELETE CASCADE`), `platform`, `postiz_media_url`, `postiz_post_id`, `publish_date`, `state`, `last_error`, `created_at`, `updated_at`, com `UNIQUE(video_id, platform)` |
 
 A tabela `posts` já existe, mas só vai ser usada quando a integração com o Postiz for feita. As datas são gravadas em UTC (ISO 8601).
@@ -144,11 +151,17 @@ stateDiagram-v2
 ```
 
 ### Evolução do grafo
-- Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts).
-- Nó validador das regras de escrita, com aresta condicional para regenerar com feedback quando falha.
-- Ordenação das publicações principais por cenário visual, para não saírem seguidas no mesmo cenário.
+- ~~Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts)~~ (Fase 3a).
+- ~~Validação determinística das legendas~~ (Fase 3a). A regeneração automática com feedback ainda não existe.
+- ~~Sinalização de cenário repetido~~ (Fase 3a). A ordenação para evitar cenários seguidos ainda não existe.
 - Simulação da janela deslizante de 24 horas antes de agendar (máximo de 15 publicações no TikTok).
 - Criação de publicações no Postiz só em modo rascunho, com verificação do estado real depois de criar e deduplicação contra o registo local.
+
+### Limites de caracteres usados na validação
+- Instagram: 2200 caracteres ([Meta, IG User Media, parâmetro `caption`](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media)).
+- TikTok: 2200 unidades UTF-16 ([Content Posting API, `post_info.title`](https://developers.tiktok.com/doc/content-posting-api-reference-direct-post)).
+- YouTube Shorts: título 100 caracteres e descrição 5000 caracteres ([YouTube Help](https://support.google.com/youtube/answer/10059070) e [YouTube Data API](https://developers.google.com/youtube/v3/docs/videos)).
+- Facebook: a Graph API atual não publica um máximo; não é aplicado um número inventado.
 
 ## 9. Execução em contentor (Docker)
 
@@ -162,4 +175,4 @@ A Fase 2 inclui agora a execução em Docker (`Dockerfile`, `docker-compose.yml`
 - **Permissões em Linux:** os bind mounts mantêm o dono do anfitrião. Se esse dono não for o `appuser`, o Compose aceita `DOCKER_UID` e `DOCKER_GID` para correr com o UID/GID do utilizador; `/app` tem permissões 1777 com sticky bit para esse caso, sem permitir alterar o código, que pertence ao root.
 - **Variáveis de ambiente:** o `.env` é opcional no Compose (`required: false`); as variáveis reais do ambiente têm prioridade sobre o `.env`.
 
-Estado das fases: a Fase 2 está concluída, incluindo o Docker. A Fase 3 (saída por plataforma, validação das legendas, alternância de cenários, limite do TikTok e Postiz só em rascunho) ainda não começou.
+Estado das fases: a Fase 2 está concluída, incluindo o Docker. A Fase 3a (saída por plataforma, validação das legendas e sinalização de cenário) está feita. O resto da Fase 3 (limite do TikTok, agendamento e Postiz só em rascunho) ainda não começou.

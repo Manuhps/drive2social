@@ -58,7 +58,9 @@ def build_app():
     return workflow.compile()
 
 
-def process_single_video(app, client_name: str, drive_folder_id: str, video_data: dict, prompt_context: str | None = None):
+def process_single_video(app, client_name: str, drive_folder_id: str, video_data: dict, prompt_context: str | None = None,
+                         platforms: list | None = None, allow_hashtags: bool = False, allow_emojis: bool = False,
+                         post_kind: str = "principal", legal_note: str | None = None):
     """
     Corre o grafo para um único vídeo e devolve (estado_final, tempo_em_segundos).
     """
@@ -72,6 +74,13 @@ def process_single_video(app, client_name: str, drive_folder_id: str, video_data
         "final_description": None,
         "error": None,
         "prompt_context": prompt_context,
+        "platforms": platforms,
+        "allow_hashtags": allow_hashtags,
+        "allow_emojis": allow_emojis,
+        "post_kind": post_kind,
+        "content_package": None,
+        "scenario": None,
+        "legal_note": legal_note,
     }
     result = app.invoke(current_state)
     return result, time.time() - start_time
@@ -95,6 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Formato dos logs (por defeito LOG_FORMAT ou 'text').")
     parser.add_argument("--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], default=None,
                         help="Nível dos logs (por defeito LOG_LEVEL ou 'INFO').")
+    parser.add_argument("--post-kind", choices=["principal", "teste"], default=None,
+                        help="Sobrepõe o tipo de publicação do cliente (principal ou teste). Por defeito usa a configuração.")
     return parser
 
 
@@ -192,9 +203,15 @@ def run(args) -> int:
         logger.info("%d vídeo(s) a processar em paralelo", len(videos), extra={**ctx, "stage": "run"})
         ok_cliente = 0
         falhas_cliente = 0
+        # A CLI sobrepõe o tipo da configuração; o Gemini nunca escolhe o tipo.
+        tipo_publicacao = args.post_kind or cliente.post_kind
         with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             futures = {
-                executor.submit(process_single_video, app, cliente.name, cliente.drive_folder_id, v, cliente.prompt_context): v
+                executor.submit(
+                    process_single_video, app, cliente.name, cliente.drive_folder_id, v, cliente.prompt_context,
+                    cliente.platforms, cliente.allow_hashtags, cliente.allow_emojis, tipo_publicacao,
+                    cliente.legal_note,
+                ): v
                 for v in videos
             }
             for future in concurrent.futures.as_completed(futures):

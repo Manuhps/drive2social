@@ -29,6 +29,10 @@ dev = [
 packages = ["agent", "config", "nodes", "storage", "utils"]
 py-modules = ["main"]
 
+[tool.setuptools.package-data]
+# O template do prompt e o exemplo de clientes têm de ir no pacote instalado
+config = ["prompt_legendas.txt", "clients.example.json"]
+
 [tool.ruff]
 line-length = 140
 target-version = "py311"

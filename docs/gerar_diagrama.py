@@ -25,13 +25,13 @@ TRACEJADO = "#8C959F"
 
 # Caixas: id, x, y, largura, altura, título, linhas, preenchimento, borda, tracejado
 CAIXAS = [
-    ("cli", 37, 80, 230, 92, "CLI: main.py", ["--client   --dry-run", "--retry-failed   --stats", "--log-format  --log-level"], FUNDO, BORDA, False),
-    ("cfg", 297, 80, 230, 92, "config/clients.json", ["validado com Pydantic v2", "1 pasta do Drive por cliente", "+ prompt_context"], FUNDO, BORDA, False),
+    ("cli", 37, 80, 230, 92, "CLI: main.py", ["--client   --dry-run", "--retry-failed   --stats", "--post-kind  --log-format"], FUNDO, BORDA, False),
+    ("cfg", 297, 80, 230, 92, "config/clients.json", ["validado com Pydantic v2", "plataformas, emojis, tipo", "+ prompt_context"], FUNDO, BORDA, False),
     ("postiz", 588, 80, 195, 92, "Fase 3: Postiz API", ["upload do vídeo", "rascunho ou agendamento", "tabela posts"], FUNDO, TRACEJADO, True),
     ("drive", 37, 232, 170, 104, "Google Drive", ["pasta por cliente", "OAuth2", "vídeos MP4"], EXTERNO, EXTERNO_BORDA, False),
     ("fetch", 229, 232, 170, 104, "fetch_video", ["lista vídeos novos", "regista discovered", "descarrega o MP4"], FUNDO, BORDA, False),
-    ("gen", 421, 232, 170, 104, "generate_description", ["Gemini multimodal", "imagem + áudio", "gera a legenda"], FUNDO, BORDA, False),
-    ("deliver", 613, 232, 170, 104, "deliver_content", [".txt local + Drive", "limpa temporários", "caption_drafted / error"], FUNDO, BORDA, False),
+    ("gen", 421, 232, 170, 104, "generate_description", ["Gemini multimodal", "JSON por plataforma", "valida as legendas"], FUNDO, BORDA, False),
+    ("deliver", 613, 232, 170, 104, "deliver_content", [".txt + .json locais", "envia o .txt ao Drive", "caption_drafted / error"], FUNDO, BORDA, False),
     ("sqlite", 37, 412, 236, 92, "SQLite (WAL)", ["máquina de 10 estados", "tabelas videos + posts"], ESTADO, BORDA, False),
     ("retry", 292, 412, 236, 92, "Retries (tenacity)", ["backoff em 408 / 429 / 5xx", "fail-fast em 4xx"], ESTADO, BORDA, False),
     ("log", 547, 412, 236, 92, "Logging estruturado", ["text ou json", "máscara de segredos"], ESTADO, BORDA, False),
