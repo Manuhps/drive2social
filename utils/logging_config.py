@@ -4,7 +4,7 @@ Configuração do logging estruturado (biblioteca padrão "logging").
 - Formato "text" (legível no terminal) ou "json" (uma linha JSON por evento).
 - Campos de contexto opcionais: client, video_id, stage, attempt, error
   (passados com extra={...} nas chamadas ao logger).
-- Um filtro mascara segredos (chave do Gemini, tokens OAuth) antes de qualquer saída.
+- Um filtro mascara segredos (chaves do Gemini e do OpenRouter, tokens OAuth) antes de qualquer saída.
 """
 import json
 import logging
@@ -19,22 +19,28 @@ NIVEIS_VALIDOS = ("DEBUG", "INFO", "WARNING", "ERROR")
 FORMATOS_VALIDOS = ("text", "json")
 MASCARA = "***"
 
-# Padrões de segredos conhecidos: chaves Google (AIza...), access tokens (ya29.) e refresh tokens (1//)
+# Padrões de segredos conhecidos: chaves Google (AIza...), OpenRouter (sk-or-...),
+# access tokens (ya29.) e refresh tokens (1//)
 _PADROES_SEGREDOS = [
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"sk-or-[0-9A-Za-z_\-]{10,}"),
     re.compile(r"ya29\.[0-9A-Za-z_\-\.]+"),
     re.compile(r"1//[0-9A-Za-z_\-]{10,}"),
     re.compile(r'("?(?:refresh_token|access_token|client_secret|token)"?\s*[:=]\s*"?)[^",\s}]+', re.IGNORECASE),
 ]
 
+# Variáveis de ambiente cujo valor atual também é mascarado, mesmo fora dos padrões acima
+_CHAVES_AMBIENTE = ("GEMINI_API_KEY", "OPENROUTER_API_KEY")
+
 
 def mascarar_segredos(texto: str) -> str:
-    """Substitui segredos conhecidos (e o valor atual de GEMINI_API_KEY) por "***"."""
+    """Substitui segredos conhecidos (e os valores atuais das API keys) por "***"."""
     if not isinstance(texto, str) or not texto:
         return texto
-    chave = os.getenv("GEMINI_API_KEY")
-    if chave and len(chave) >= 8:
-        texto = texto.replace(chave, MASCARA)
+    for nome in _CHAVES_AMBIENTE:
+        chave = os.getenv(nome)
+        if chave and len(chave) >= 8:
+            texto = texto.replace(chave, MASCARA)
     for padrao in _PADROES_SEGREDOS:
         if padrao.groups:
             texto = padrao.sub(lambda m: m.group(1) + MASCARA, texto)

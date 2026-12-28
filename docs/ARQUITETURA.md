@@ -12,12 +12,12 @@ Fonte editável: [arquitetura.drawio](arquitetura.drawio).
 sequenceDiagram
     participant M as main.py
     participant D as Google Drive
-    participant G as Gemini
+    participant L as Fornecedor LLM
     M->>D: listar MP4 da pasta (paginado)
     M->>M: filtrar IDs já processados (máx. 5)
     par até 5 threads
         M->>D: fetch_video (download)
-        M->>G: generate_description (upload, polling, geração)
+        M->>L: generate_description (vídeo + JSON estruturado)
         M->>D: deliver_content (upload do .txt)
     end
     M->>M: resumo de sucessos e falhas
@@ -47,12 +47,12 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 
 **`generate_description_node`** (`nodes/generate_description.py`)
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
-- Envia o vídeo, faz polling até `GEMINI_POLL_TIMEOUT_SEC`, pede JSON estruturado (`response_mime_type=application/json` e `response_json_schema`) com retries em falhas transitórias (ver secção 5). `response_json_schema` em `GenerateContentConfig` existe desde `google-genai` 1.22.0.
-- O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas.
+- Monta o prompt e o schema JSON; o envio do vídeo fica no fornecedor (`utils/llm.py`). O Gemini continua a fazer upload, polling até `GEMINI_POLL_TIMEOUT_SEC` e `response_json_schema` (existe desde `google-genai` 1.22.0). O OpenRouter envia o MP4 local em base64 pela Responses API, com `text.format` `json_schema` e `require_parameters: true`.
+- O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas. Continua independente do fornecedor, tal como a validação em `utils/content.py`.
 - O contexto do cliente prevalece sobre as regras gerais de estilo do template. A validação determinística em `utils/content.py` continua a aplicar-se: um contexto que peça hashtags não as autoriza se `allow_hashtags` for falso.
 - A nota legal (`legal_note`) é acrescentada pelo código no fim de cada legenda. Não conta para o limite de frases; o total final tem de respeitar o limite de caracteres da plataforma.
-- Apaga sempre o ficheiro remoto num `finally`.
-- Saída: `final_description`, `content_package` e `scenario`, ou `error` (timeout, falha de processamento, resposta vazia, JSON inválido, validação falhada, servidor indisponível). As mensagens de erro não incluem o texto das legendas.
+- No Gemini, apaga sempre o ficheiro remoto num `finally`. No OpenRouter não há ficheiro remoto no Gemini; o vídeo segue no pedido e é recusado antes do envio se exceder `OPENROUTER_MAX_VIDEO_MB`.
+- Saída: `final_description`, `content_package` e `scenario`, ou `error` (timeout, falha de processamento, resposta vazia, JSON inválido, validação falhada, servidor indisponível, vídeo demasiado grande). As mensagens de erro não incluem o texto das legendas.
 
 **`deliver_content_node`** (`nodes/deliver_content.py`)
 - Com `error` ou descrição vazia: não grava, não envia, não marca.
@@ -82,7 +82,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - `main.py` conta como falha qualquer resultado com `error` e mostra o resumo por cliente e total.
 
 ### Retries com backoff (`utils/retry.py`)
-- Todas as chamadas ao Drive (listagem, download por blocos, upload) e ao Gemini (upload, polling, geração) passam por `executar_com_retry`.
+- Todas as chamadas ao Drive (listagem, download por blocos, upload) e ao fornecedor de LLM (Gemini: upload, polling, geração; OpenRouter: pedido HTTP) passam por `executar_com_retry`.
 - Repete: HTTP 408, 429 e 5xx, `ConnectionError`, `TimeoutError` e `OSError`. Até 4 tentativas, com esperas de 1, 2, 4 segundos (máximo 30).
 - Não repete: restantes 4xx (400, 401, 403, 404), `ValueError`, `FileNotFoundError` e `PermissionError`.
 - Cada nova tentativa fica registada com `stage`, `attempt` e `error`.
@@ -90,12 +90,22 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 ### Logging estruturado (`utils/logging_config.py`)
 - `LOG_FORMAT=text` ou `json`; `LOG_LEVEL` de `DEBUG` a `ERROR`. As flags `--log-format` e `--log-level` sobrepõem.
 - Campos de contexto: `client`, `video_id`, `stage`, `attempt`, `error`.
-- `FiltroSegredos` mascara o valor de `GEMINI_API_KEY`, chaves `AIza...`, tokens `ya29.`, refresh tokens `1//` e campos `token`, `refresh_token` e `client_secret`.
+- `FiltroSegredos` mascara o valor de `GEMINI_API_KEY` e `OPENROUTER_API_KEY`, chaves `AIza...` e `sk-or-...`, tokens `ya29.`, refresh tokens `1//` e campos `token`, `refresh_token` e `client_secret`.
 
 ### CLI (`main.py`)
-- `--dry-run` não cria nem altera a base de dados, não descarrega, não chama o Gemini e não envia nada. Precisa de credenciais do Drive para listar.
+- `--dry-run` não cria nem altera a base de dados, não descarrega, não chama o modelo e não envia nada. Precisa de credenciais do Drive para listar.
 - `--retry-failed` usa os vídeos em `error` no SQLite (não lista o Drive) e corre o grafo normal para cada um.
 - `--stats` só lê o SQLite.
+- Fora do `--stats` e do `--dry-run`, o arranque valida `LLM_PROVIDER`, a chave do fornecedor e, no OpenRouter, `LLM_MODEL`. Um erro termina com código 2.
+
+## 5b. Fornecedores de LLM
+
+- `LLM_PROVIDER=gemini` (por defeito) mantém o comportamento anterior. Só com `GEMINI_API_KEY` a instalação existente continua a funcionar; `LLM_MODEL` permite mudar o modelo Gemini.
+- `LLM_PROVIDER=openrouter` exige `OPENROUTER_API_KEY` e `LLM_MODEL`. Só servem modelos que aceitem vídeo.
+- Timeouts: `GEMINI_POLL_TIMEOUT_SEC`, `GEMINI_HTTP_TIMEOUT_SEC` e `OPENROUTER_TIMEOUT_SEC`.
+- `OPENROUTER_MAX_VIDEO_MB` (por defeito 20) é uma escolha do projeto. A documentação oficial do OpenRouter não publica um máximo global de tamanho; o vídeo local vai em base64 no pedido, por isso o código falha antes de enviar um ficheiro maior.
+- Com o OpenRouter, os vídeos passam por um intermediário: o OpenRouter e o fornecedor que serve o modelo.
+- As chaves ficam só em variáveis de ambiente. Não entram em `config/clients.json` nem nos logs.
 
 ## 6. Fronteiras de segurança (`config/validation.py` e `config/schemas.py`)
 

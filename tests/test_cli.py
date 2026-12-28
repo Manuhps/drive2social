@@ -77,14 +77,14 @@ def test_dry_run_nao_escreve_nem_descarrega(ambiente, monkeypatch, caplog):
     with mock.patch("nodes.fetch_video._get_drive_service", return_value=servico), \
          mock.patch.object(main, "build_app") as build, \
          mock.patch("nodes.fetch_video.fetch_video_node") as fetch, \
-         mock.patch("nodes.generate_description.gemini_client") as gemini, \
+         mock.patch("nodes.generate_description.obter_fornecedor") as obter_llm, \
          mock.patch("nodes.deliver_content._upload_txt_to_drive") as upload, caplog.at_level("INFO"):
         assert main.main(["--dry-run", "--client", "loja"]) == 0
     assert "[dry-run] Seria processado: a.mp4" in caplog.text
     build.assert_not_called()
     fetch.assert_not_called()
     upload.assert_not_called()
-    assert not gemini.method_calls
+    obter_llm.assert_not_called()
     servico.files.return_value.get_media.assert_not_called()
     assert not os.path.exists(caminho_db)
 
@@ -160,3 +160,23 @@ def test_post_kind_invalido_sai_com_erro():
     with pytest.raises(SystemExit) as saida:
         main.main(["--post-kind", "rascunho"])
     assert saida.value.code == 2
+
+
+def test_fornecedor_desconhecido_sai_com_erro_de_config(ambiente, monkeypatch, caplog):
+    monkeypatch.setenv("LLM_PROVIDER", "outro")
+    lista = mock.Mock()
+    with mock.patch.object(main, "get_unprocessed_videos_list", lista):
+        assert main.main(["--client", "loja"]) == main.SAIDA_CONFIG
+    lista.assert_not_called()
+    assert "desconhecido" in caplog.text
+
+
+def test_openrouter_sem_modelo_sai_com_erro_de_config(ambiente, monkeypatch, caplog):
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-teste")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    lista = mock.Mock()
+    with mock.patch.object(main, "get_unprocessed_videos_list", lista):
+        assert main.main(["--client", "loja"]) == main.SAIDA_CONFIG
+    lista.assert_not_called()
+    assert "LLM_MODEL" in caplog.text

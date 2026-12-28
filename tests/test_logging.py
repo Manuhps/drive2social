@@ -54,15 +54,19 @@ def test_configuracao_invalida(nivel, formato):
 
 def test_segredos_nunca_aparecem(saida, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "chave-super-secreta-123")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "chave-openrouter-secreta")
     configurar_logging("INFO", "json", stream=saida)
     log = logging.getLogger("teste")
     log.info("Chave: chave-super-secreta-123", extra={"error": "falhou com chave-super-secreta-123"})
+    log.info("OpenRouter: chave-openrouter-secreta")
     log.info("Token ya29.abcDEF_123-xyz e refresh 1//0gABCDEFGHIJKLMNOP")
     log.info('{"refresh_token": "valor-secreto", "client_secret": "outro-segredo"}')
     log.info("Chave Google AIzaSyA1234567890abcdefghijklmnop")
+    log.info("Chave OpenRouter sk-or-v1-abcdefghijklmnopqrstuvwxyz")
     texto = saida.getvalue()
-    for segredo in ("chave-super-secreta-123", "ya29.abcDEF", "1//0gABCDEFGHIJKLMNOP", "valor-secreto",
-                    "outro-segredo", "AIzaSyA1234567890"):
+    for segredo in ("chave-super-secreta-123", "chave-openrouter-secreta", "ya29.abcDEF",
+                    "1//0gABCDEFGHIJKLMNOP", "valor-secreto", "outro-segredo",
+                    "AIzaSyA1234567890", "sk-or-v1-abcdefghijklmnopqrstuvwxyz"):
         assert segredo not in texto
     assert "***" in texto
 

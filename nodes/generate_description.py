@@ -1,11 +1,7 @@
 import logging
 import os
-import time
-
-from google.genai import types  # Necessário para configurar o system_instruction
 
 from agent.graph import AgentState
-from config.settings import GEMINI_POLL_TIMEOUT_SEC, gemini_client
 from storage import db
 from utils.content import (
     PLATAFORMAS_POR_DEFEITO,
@@ -18,12 +14,10 @@ from utils.content import (
     validar_limites_finais,
     validar_saida,
 )
-from utils.retry import executar_com_retry
+from utils.llm import PEDIDO_UTILIZADOR, ConfigLLMInvalida, obter_fornecedor
+from utils.llm_openrouter import VideoDemasiadoGrande
 
 logger = logging.getLogger(__name__)
-
-POLL_INTERVAL_SECONDS = 2
-MODELO = "gemini-3.1-flash-lite"
 
 # Prompt de sistema fixo das legendas. O formato JSON não vive neste ficheiro.
 _CAMINHO_PROMPT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config", "prompt_legendas.txt"))
@@ -146,18 +140,18 @@ def generate_description_node(state: AgentState) -> dict:
     if not video_path or not os.path.exists(video_path):
         return {"error": f"O ficheiro '{video_path}' não foi encontrado localmente.", "final_description": None}
 
-    if not gemini_client:
-        return {"error": "Cliente Gemini não foi inicializado (verifica a GEMINI_API_KEY no .env).",
-                "final_description": None}
-
     plataformas = list(state.get("platforms") or PLATAFORMAS_POR_DEFEITO)
     allow_hashtags = bool(state.get("allow_hashtags"))
     allow_emojis = bool(state.get("allow_emojis"))
     post_kind = state.get("post_kind") or POST_KIND_PRINCIPAL
     legal_note = state.get("legal_note")
 
-    logger.info("A analisar o vídeo com o Gemini", extra=contexto)
-    video_file = None
+    try:
+        fornecedor = obter_fornecedor()
+    except ConfigLLMInvalida as e:
+        return {"error": str(e), "final_description": None}
+
+    logger.info("A analisar o vídeo com o fornecedor %s", fornecedor.nome, extra=contexto)
     try:
         try:
             cenarios_conhecidos = db.listar_cenarios_cliente(client_name)
@@ -165,54 +159,36 @@ def generate_description_node(state: AgentState) -> dict:
             # Sem histórico de cenários a geração continua; só deixa de sugerir etiquetas.
             cenarios_conhecidos = []
 
-        video_file = executar_com_retry(gemini_client.files.upload, file=video_path,
-                                        operacao="gemini_upload", contexto=contexto)
-
-        # Aguardar o processamento no backend da Google, com limite de tempo
-        # para a thread nunca ficar pendurada para sempre
-        prazo = time.monotonic() + GEMINI_POLL_TIMEOUT_SEC
-        while video_file.state.name == "PROCESSING":
-            if time.monotonic() >= prazo:
-                return {"error": f"Tempo limite de {GEMINI_POLL_TIMEOUT_SEC}s excedido à espera do processamento do vídeo no Gemini.",
-                        "final_description": None}
-            time.sleep(POLL_INTERVAL_SECONDS)
-            video_file = executar_com_retry(gemini_client.files.get, name=video_file.name,
-                                            operacao="gemini_poll", contexto=contexto)
-
-        if video_file.state.name == "FAILED":
-            return {"error": "Falha no processamento do vídeo pela API do Gemini.", "final_description": None}
-
-        # Geração com retries e backoff exponencial em falhas transitórias (429, 5xx, rede)
+        instrucoes = _system_prompt(
+            client_name, state.get("prompt_context"),
+            plataformas=plataformas, allow_hashtags=allow_hashtags,
+            allow_emojis=allow_emojis, post_kind=post_kind,
+            cenarios_conhecidos=cenarios_conhecidos, legal_note=legal_note,
+        )
+        # O fornecedor só envia o vídeo e devolve o JSON; a validação fica neste nó.
         try:
-            response = executar_com_retry(
-                gemini_client.models.generate_content,
-                model=MODELO,
-                contents=[video_file, "Analisa o vídeo e devolve o JSON com o cenário e as legendas por plataforma."],
-                config=types.GenerateContentConfig(
-                    system_instruction=_system_prompt(
-                        client_name, state.get("prompt_context"),
-                        plataformas=plataformas, allow_hashtags=allow_hashtags,
-                        allow_emojis=allow_emojis, post_kind=post_kind,
-                        cenarios_conhecidos=cenarios_conhecidos, legal_note=legal_note,
-                    ),
-                    temperature=0.7,
-                    # JSON estruturado; response_json_schema existe em GenerateContentConfig desde google-genai 1.22.0.
-                    # Os limites de caracteres não vão no schema: o Gemini ignora-os.
-                    response_mime_type="application/json",
-                    response_json_schema=schema_gemini(plataformas),
-                ),
-                operacao="gemini_generate",
+            texto = fornecedor.gerar_json(
+                video_path=video_path,
+                instrucoes=instrucoes,
+                pedido=PEDIDO_UTILIZADOR,
+                schema=schema_gemini(plataformas),
                 contexto=contexto,
             )
+        except TimeoutError as e:
+            return {"error": str(e), "final_description": None}
+        except VideoDemasiadoGrande as e:
+            # Mensagem já explica o limite; não a apresentar como falha do servidor.
+            return {"error": str(e), "final_description": None}
         except Exception as e:
-            return {"error": f"Servidor Gemini indisponível ou pedido rejeitado: {e}", "final_description": None}
+            return {"error": f"Servidor {fornecedor.nome} indisponível ou pedido rejeitado: {e}",
+                    "final_description": None}
 
-        texto = (response.text or "").strip()
+        texto = (texto or "").strip()
         if not texto:
-            return {"error": "O Gemini devolveu uma descrição vazia.", "final_description": None}
+            return {"error": "O modelo devolveu uma descrição vazia.", "final_description": None}
 
         try:
-            # Primeiro valida o texto do Gemini: frases, estilo, hashtags e emojis.
+            # Primeiro valida o texto do modelo: frases, estilo, hashtags e emojis.
             saida = validar_saida(
                 texto, plataformas=plataformas,
                 allow_hashtags=allow_hashtags, allow_emojis=allow_emojis,
@@ -245,10 +221,3 @@ def generate_description_node(state: AgentState) -> dict:
         }
     except Exception as e:
         return {"error": f"Erro inesperado na geração da descrição: {e}", "final_description": None}
-    finally:
-        # Apagar sempre o ficheiro remoto no Gemini, mesmo em caso de erro ou timeout
-        if video_file is not None:
-            try:
-                gemini_client.files.delete(name=video_file.name)
-            except Exception:
-                logger.debug("Não foi possível apagar o ficheiro remoto no Gemini", extra=contexto)

@@ -16,7 +16,7 @@ services:
     # Em Linux, as pastas e ficheiros montados pertencem ao teu utilizador; se o contentor não conseguir
     # escrever em database/ ou outputs/, corre com o teu UID/GID: DOCKER_UID=$(id -u) DOCKER_GID=$(id -g)
     user: "${DOCKER_UID:-appuser}:${DOCKER_GID:-appuser}"
-    # Variáveis do .env (GEMINI_API_KEY, etc.). Opcional: sem .env o Compose não falha
+    # Variáveis do .env (chaves do LLM, fornecedor, etc.). Opcional: sem .env o Compose não falha
     # (por exemplo no CI, onde o .env não existe)
     env_file:
       - path: .env

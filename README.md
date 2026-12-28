@@ -4,7 +4,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
-Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google Drive** com vídeos MP4. O **LangGraph** processa cada vídeo novo, o **Gemini** analisa imagem e áudio e gera legendas por plataforma em português de Portugal, e uma base de dados **SQLite** guarda o estado de cada vídeo para não repetir os já tratados e voltar a tentar os que falharam. Inclui CLI, validação da configuração e das legendas com Pydantic, retries com backoff, logging estruturado, testes com mocks e CI no GitHub Actions.
+Pipeline em Python para vários clientes: cada cliente tem uma pasta no **Google Drive** com vídeos MP4. O **LangGraph** processa cada vídeo novo, um modelo multimodal configurável (**Gemini** por defeito, ou **OpenRouter**) analisa imagem e áudio e gera legendas por plataforma em português de Portugal, e uma base de dados **SQLite** guarda o estado de cada vídeo para não repetir os já tratados e voltar a tentar os que falharam. Inclui CLI, validação da configuração e das legendas com Pydantic, retries com backoff, logging estruturado, testes com mocks e CI no GitHub Actions.
 
 > Projeto de portfólio de backend e IA aplicada. A descrição gerada é um rascunho: deve ser revista antes de publicar.
 
@@ -28,9 +28,9 @@ O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a p
 1. **Entrada:** `python main.py` lê o `config/clients.json` e valida-o com Pydantic (um erro para a execução logo no arranque).
 2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
 3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
-4. **generate_description:** envia o vídeo ao Gemini, espera o processamento com timeout e pede JSON com o cenário visual e uma legenda por plataforma ativa; valida o resultado e, se houver `legal_note`, acrescenta-a no fim. O ficheiro remoto é sempre apagado.
+4. **generate_description:** envia o vídeo ao fornecedor configurado, pede JSON com o cenário visual e uma legenda por plataforma ativa; valida o resultado e, se houver `legal_note`, acrescenta-a no fim. No Gemini, o ficheiro remoto é sempre apagado. No OpenRouter, o MP4 local segue codificado no pedido.
 5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
-6. **Transversal:** chamadas ao Drive e ao Gemini com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
+6. **Transversal:** chamadas ao Drive e ao fornecedor de LLM com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
 Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
@@ -42,7 +42,7 @@ drive2social/
 ├── agent/
 │   └── graph.py                # AgentState (estado partilhado pelos nós)
 ├── config/
-│   ├── settings.py             # Leitura do .env e cliente Gemini
+│   ├── settings.py             # Leitura do .env (timeouts, limites, logging, SQLite)
 │   ├── schemas.py              # Validação do clients.json com Pydantic v2
 │   ├── validation.py           # Validação de IDs e proteção contra path traversal
 │   ├── prompt_legendas.txt     # Prompt de sistema fixo das legendas
@@ -53,6 +53,9 @@ drive2social/
 │   └── deliver_content.py      # Gravação do .txt/.json, upload, estado e limpeza
 ├── utils/
 │   ├── content.py              # Validação determinística das legendas e do cenário
+│   ├── llm.py                  # Interface comum e escolha do fornecedor (Gemini ou OpenRouter)
+│   ├── llm_gemini.py           # Fornecedor Gemini (upload, polling, JSON estruturado)
+│   ├── llm_openrouter.py       # Fornecedor OpenRouter (vídeo local em base64, Responses API)
 │   ├── logging_config.py       # Logging estruturado (texto ou JSON) com máscara de segredos
 │   └── retry.py                # Retries com backoff exponencial (tenacity)
 ├── storage/
@@ -77,7 +80,7 @@ Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/tok
 
 ## Instalação e configuração
 
-Requisitos: Python 3.11 ou superior, uma chave da API do Gemini e um projeto no Google Cloud com a Google Drive API ativa.
+Requisitos: Python 3.11 ou superior, uma chave da API do Gemini (ou do OpenRouter) e um projeto no Google Cloud com a Google Drive API ativa. Só servem modelos que aceitem vídeo.
 
 ```bash
 git clone https://github.com/Manuhps/drive2social.git
@@ -86,7 +89,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"        # ou: pip install -r requirements.txt (só execução)
 
-cp .env.example .env                                  # preencher GEMINI_API_KEY
+cp .env.example .env                                  # preencher GEMINI_API_KEY (ou OpenRouter)
 cp config/clients.example.json config/clients.json    # preencher clientes e IDs de pastas
 ```
 
@@ -120,7 +123,7 @@ Exemplo de `config/clients.json`:
 | `allow_hashtags` | Não (`false`) | Se `true`, o prompt permite hashtags e a validação deixa de as rejeitar |
 | `allow_emojis` | Não (`false`) | Se `true`, o prompt permite emojis e a validação deixa de os rejeitar |
 | `post_kind` | Não (`principal`) | `principal` ou `teste`. A CLI `--post-kind` sobrepõe este valor |
-| `legal_note` | Não | Nota legal acrescentada pelo código no fim de cada legenda, sem alterações. O Gemini não a deve escrever |
+| `legal_note` | Não | Nota legal acrescentada pelo código no fim de cada legenda, sem alterações. O modelo não a deve escrever |
 
 O prompt de sistema das legendas está em [`config/prompt_legendas.txt`](config/prompt_legendas.txt). O formato JSON (`scenario` e só as plataformas ativas) é definido pelo código, não por esse ficheiro. Os placeholders são substituídos sem `str.format`, para o contexto do cliente poder conter chavetas.
 
@@ -134,9 +137,9 @@ O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema p
 |---|---|
 | `python main.py` | Corre a pipeline para todos os clientes ativos |
 | `python main.py --client NOME` | Só esse cliente (pode repetir-se); um nome inexistente termina com código 2 |
-| `python main.py --dry-run` | Lista os vídeos que seriam processados, sem descarregar, chamar o Gemini nem gravar nada |
+| `python main.py --dry-run` | Lista os vídeos que seriam processados, sem descarregar, chamar o modelo nem gravar nada |
 | `python main.py --retry-failed` | Processa só os vídeos em estado `error` na base de dados |
-| `python main.py --stats` | Resumo de vídeos por cliente e estado (sem Drive nem Gemini) |
+| `python main.py --stats` | Resumo de vídeos por cliente e estado (sem Drive nem modelo) |
 | `python main.py --post-kind teste` | Sobrepõe o tipo de publicação de todos os clientes desta execução |
 | `python main.py --log-format json --log-level DEBUG` | Sobrepõe `LOG_FORMAT` e `LOG_LEVEL` |
 | `pytest -v` | Corre os testes (sem chamadas a APIs reais) |
@@ -180,7 +183,7 @@ O que o `docker-compose.yml` monta:
 
 | No PC | No contentor | Modo | Motivo |
 |---|---|---|---|
-| `.env` | variáveis de ambiente | opcional | `GEMINI_API_KEY` e restantes variáveis |
+| `.env` | variáveis de ambiente | opcional | chaves do LLM e restantes variáveis |
 | `./database` | `/app/database` | leitura e escrita | A base SQLite persiste entre execuções |
 | `./outputs` | `/app/outputs` | leitura e escrita | Legendas `.txt` e pacotes `.json` gerados |
 | `./config/clients.json` | `/app/config/clients.json` | só leitura | Configuração dos clientes |
@@ -194,11 +197,12 @@ Notas:
   ```bash
   DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm drive2social --stats
   ```
-- Sem `.env`, o Compose não falha (`required: false`), mas a pipeline precisa da `GEMINI_API_KEY` para gerar descrições.
+- Sem `.env`, o Compose não falha (`required: false`), mas a pipeline precisa da chave do fornecedor escolhido para gerar descrições.
 
 ## Variáveis de ambiente
 
 ```env
+LLM_PROVIDER=gemini
 GEMINI_API_KEY=a_tua_chave_gemini_aqui
 GEMINI_POLL_TIMEOUT_SEC=300
 SQLITE_DB_PATH=database/drive2social.db
@@ -208,20 +212,28 @@ LOG_FORMAT=text
 
 | Variável | Obrigatória | Por defeito | Descrição |
 |---|---|---|---|
-| `GEMINI_API_KEY` | Sim | | Chave da API do Gemini |
+| `LLM_PROVIDER` | Não | `gemini` | `gemini` ou `openrouter` |
+| `LLM_MODEL` | No OpenRouter | Gemini: `gemini-3.1-flash-lite` | Modelo a usar. Tem de aceitar vídeo. No OpenRouter é obrigatório |
+| `GEMINI_API_KEY` | No Gemini | | Chave da API do Gemini. Uma instalação só com esta variável continua a funcionar |
+| `OPENROUTER_API_KEY` | No OpenRouter | | Chave da API do OpenRouter |
 | `GEMINI_POLL_TIMEOUT_SEC` | Não | `300` | Segundos máximos à espera que o Gemini processe um vídeo |
+| `GEMINI_HTTP_TIMEOUT_SEC` | Não | `300` | Timeout HTTP de cada pedido ao Gemini |
+| `OPENROUTER_TIMEOUT_SEC` | Não | `180` | Timeout HTTP do pedido ao OpenRouter |
+| `OPENROUTER_MAX_VIDEO_MB` | Não | `20` | Tamanho máximo do MP4 enviado ao OpenRouter. É uma escolha do projeto: a documentação oficial não publica um máximo global |
 | `SQLITE_DB_PATH` | Não | `database/drive2social.db` | Caminho da base de dados SQLite |
 | `LOG_LEVEL` | Não | `INFO` | `DEBUG`, `INFO`, `WARNING` ou `ERROR` |
 | `LOG_FORMAT` | Não | `text` | `text` (terminal) ou `json` (uma linha JSON por evento, com `timestamp` UTC, `level`, `logger`, `message` e contexto `client`, `video_id`, `stage`, `attempt`, `error`) |
 
 As variáveis reais do ambiente têm prioridade sobre o `.env` (útil em Docker e CI).
 
+O prompt em `config/prompt_legendas.txt`, o formato JSON e a validação em `utils/content.py` são os mesmos nos dois fornecedores. No OpenRouter o vídeo local é enviado em base64 pela Responses API e o pedido exige JSON estruturado. Com o OpenRouter, os vídeos passam por um intermediário (o próprio OpenRouter e o fornecedor do modelo). Consulta os modelos com entrada de vídeo em [openrouter.ai/models](https://openrouter.ai/models?input_modalities=video).
+
 ## Segurança, privacidade e limitações atuais
 
 **Segurança e privacidade**
 - `.env`, `credentials.json`, `config/token.json` e `config/clients.json` estão no `.gitignore`; só os ficheiros de exemplo são versionados.
 - `config/validation.py` valida os IDs do Drive (`^[A-Za-z0-9_-]+$`) antes de entrarem na query da API e sanitiza o nome do cliente, garantindo que os ficheiros ficam sempre dentro de `outputs/`.
-- Os logs mostram só o tamanho da descrição, não o texto completo, e um filtro mascara a chave do Gemini e tokens OAuth antes de qualquer saída.
+- Os logs não incluem o conteúdo do vídeo nem o texto das legendas, e um filtro mascara as chaves do Gemini e do OpenRouter e os tokens OAuth antes de qualquer saída.
 - O token OAuth e a base de dados são protegidos com `threading.Lock`; todas as queries SQL são parametrizadas.
 - A CI corre `pip-audit` em cada push e pull request.
 
@@ -235,6 +247,8 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
 - O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).
+- Só modelos com entrada de vídeo servem. No OpenRouter o MP4 local vai no pedido em base64, sujeito a `OPENROUTER_MAX_VIDEO_MB` (por defeito 20 MB, escolha do projeto). Os vídeos passam pelo OpenRouter e pelo fornecedor do modelo.
+- Nem todos os modelos e endpoints do OpenRouter aceitam vídeo e JSON estruturado ao mesmo tempo. O pedido usa `require_parameters: true` para falhar se o encaminhamento não cumprir isto.
 
 ## Roadmap
 

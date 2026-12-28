@@ -1,5 +1,5 @@
 """
-Retries com backoff exponencial (tenacity) para falhas transitórias do Drive e do Gemini.
+Retries com backoff exponencial (tenacity) para falhas transitórias do Drive e do fornecedor de LLM.
 
 Repete: HTTP 408, 429 e 5xx, ConnectionError, TimeoutError e OSError de rede.
 Falha logo (sem repetir): restantes 4xx (400, 401, 403, 404...), ValueError e FileNotFoundError.
@@ -19,7 +19,7 @@ dormir = time.sleep
 
 
 def _codigo_http(exc: BaseException):
-    """Extrai o código HTTP de erros do googleapiclient (resp.status) ou do google-genai (code)."""
+    """Extrai o código HTTP de erros do googleapiclient (resp.status), do google-genai (code) ou de status_code."""
     resp = getattr(exc, "resp", None)
     status = getattr(resp, "status", None)
     if status is None:
