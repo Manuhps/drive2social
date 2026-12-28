@@ -4,8 +4,10 @@ import os
 from dotenv import load_dotenv
 
 # Carregar variáveis de ambiente do ficheiro .env sem override:
-# as variáveis reais do ambiente (Docker, CI) têm prioridade sobre o .env local
-load_dotenv()
+# as variáveis reais do ambiente (Docker, CI) têm prioridade sobre o .env local.
+# Nos testes, tests/conftest.py define DRIVE2SOCIAL_TESTING e o .env local não é lido.
+if os.getenv("DRIVE2SOCIAL_TESTING") != "1":
+    load_dotenv()
 
 logger = logging.getLogger(__name__)
 

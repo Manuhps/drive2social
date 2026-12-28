@@ -1,4 +1,23 @@
+import os
+
 from config import settings
+
+
+def test_suite_nao_herda_configuracao_local():
+    # A suite corre com valores fixos, independentemente do .env de quem testa.
+    assert os.environ.get("DRIVE2SOCIAL_TESTING") == "1"
+    assert os.environ.get("LLM_PROVIDER") == "gemini"
+    assert os.environ.get("GEMINI_API_KEY") == "chave-ficticia-para-testes"
+    assert os.environ.get("LOG_LEVEL") == "INFO"
+    assert os.environ.get("LOG_FORMAT") == "text"
+    assert "LLM_MODEL" not in os.environ
+    assert "OPENROUTER_API_KEY" not in os.environ
+    assert settings.LOG_LEVEL == "INFO"
+    assert settings.LOG_FORMAT == "text"
+    assert settings.OPENROUTER_MAX_VIDEO_MB == 20
+    assert settings.OPENROUTER_TIMEOUT_SEC == 180
+    assert settings.GEMINI_HTTP_TIMEOUT_SEC == 300
+    assert settings.GEMINI_POLL_TIMEOUT_SEC == 300
 
 
 def test_timeout_por_defeito(monkeypatch):
