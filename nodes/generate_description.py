@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import time
 
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
@@ -26,6 +27,7 @@ from utils.llm import (
 from utils.llm_openrouter import VideoDemasiadoGrande
 from utils.revisao import (
     ExtracaoVideo,
+    RevisaoLegendas,
     legendas_repetem_video,
     schema_extracao,
     schema_revisao,
@@ -240,43 +242,61 @@ def generate_description_node(state: AgentState) -> dict:
         instrucoes_escrita = instrucoes_escrita + "\n\n" + lista_proibida
 
         tentativas = []
+        melhor = None  # última tentativa que passou a validação de formato
+        ultima_gerada = ""
         saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
             fornecedor, instrucoes_escrita, plataformas,
             allow_hashtags, allow_emojis, legal_note, extracao, contexto,
         )
+        ultima_gerada = bruto_escrita or ultima_gerada
+        if not erro_escrita and legendas is not None:
+            melhor = legendas
         if erro_escrita:
-            tentativas.append({"fase": "escrita", "motivo": erro_escrita, "texto": bruto_escrita})
+            tentativas.append(_tentativa("escrita", erro_escrita, bruto_escrita, legendas))
             # Uma reescrita só de texto, sem novo upload, se a primeira falhar.
             logger.info("Primeira escrita rejeitada; a pedir reescrita", extra={**contexto, "error": erro_escrita})
             saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
                 fornecedor, instrucoes_escrita + "\nA versão anterior foi rejeitada: " + erro_escrita,
                 plataformas, allow_hashtags, allow_emojis, legal_note, extracao, contexto,
             )
+            ultima_gerada = bruto_escrita or ultima_gerada
+            if not erro_escrita and legendas is not None:
+                melhor = legendas
             if erro_escrita:
-                tentativas.append({"fase": "reescrita", "motivo": erro_escrita, "texto": bruto_escrita})
+                tentativas.append(_tentativa("reescrita", erro_escrita, bruto_escrita, legendas))
         if erro_escrita or saida is None or legendas is None:
-            _guardar_rejeitadas(state, tentativas)
-            return {"error": f"Validação da saída falhou: {erro_escrita}", "final_description": None}
+            return _falha_com_rascunho(
+                state, tentativas, melhor, ultima_gerada, extracao, None,
+                f"Validação da saída falhou: {erro_escrita}",
+            )
 
         # 2) Revisão: rejeita paráfrase e factos sem fonte. Sem o texto nos logs.
-        aceite, motivo = _rever(fornecedor, lista_proibida, legendas, contexto)
-        if not aceite:
+        revisao = _rever(fornecedor, lista_proibida, legendas, contexto)
+        if not revisao.aceite:
+            tentativas.append(_tentativa("revisao", revisao.motivo or "paráfrase ou facto sem fonte", "", legendas, revisao))
             logger.info("Revisão rejeitou as legendas; a pedir reescrita", extra=contexto)
             saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
                 fornecedor,
-                instrucoes_escrita + "\nA revisão rejeitou a versão anterior: " + (motivo or "paráfrase ou facto sem fonte"),
+                instrucoes_escrita + "\nA revisão rejeitou a versão anterior: " + (revisao.motivo or "paráfrase ou facto sem fonte"),
                 plataformas, allow_hashtags, allow_emojis, legal_note, extracao, contexto,
             )
+            ultima_gerada = bruto_escrita or ultima_gerada
             if erro_escrita or saida is None or legendas is None:
-                tentativas.append({"fase": "reescrita", "motivo": erro_escrita, "texto": bruto_escrita})
-                _guardar_rejeitadas(state, tentativas)
-                return {"error": f"Validação da saída falhou: {erro_escrita}", "final_description": None}
-            aceite, motivo = _rever(fornecedor, lista_proibida, legendas, contexto)
-            if not aceite:
-                tentativas.append({"fase": "revisao", "motivo": motivo or "paráfrase ou facto sem fonte", "texto": ""})
-                _guardar_rejeitadas(state, tentativas)
-                return {"error": "Revisão das legendas falhou: paráfrase ou facto sem fonte",
-                        "final_description": None}
+                tentativas.append(_tentativa("reescrita", erro_escrita, bruto_escrita, legendas))
+                return _falha_com_rascunho(
+                    state, tentativas, melhor, ultima_gerada, extracao, revisao,
+                    f"Validação da saída falhou: {erro_escrita}",
+                )
+            melhor = legendas
+            revisao = _rever(fornecedor, lista_proibida, legendas, contexto)
+            if not revisao.aceite:
+                tentativas.append(_tentativa(
+                    "revisao final", revisao.motivo or "paráfrase ou facto sem fonte", "", legendas, revisao,
+                ))
+                return _falha_com_rascunho(
+                    state, tentativas, melhor, ultima_gerada, extracao, revisao,
+                    "Revisão das legendas falhou: paráfrase ou facto sem fonte",
+                )
 
         # O cenário fica com acentos, para a revisão humana. A comparação normaliza à parte.
         cenario = (extracao.scenario or "").strip() or saida.scenario
@@ -289,6 +309,7 @@ def generate_description_node(state: AgentState) -> dict:
             # O valor definitivo é calculado na entrega, quando já há estado persistido.
             "scenario_repeats_last": False,
             "captions": legendas,
+            "estado": "aprovado",
         }
         logger.info("Descrição gerada", extra=contexto)
         return {
@@ -301,8 +322,42 @@ def generate_description_node(state: AgentState) -> dict:
         return {"error": f"Erro inesperado na geração da descrição: {e}", "final_description": None}
 
 
+def _tentativa(fase: str, motivo: str | None, bruto: str, legendas: dict | None, revisao=None) -> dict:
+    """Registo de uma tentativa rejeitada, com o texto completo para revisão humana."""
+    titulo = ""
+    legenda = ""
+    if not legendas and bruto:
+        try:
+            dados = json.loads(bruto)
+            legendas = dados.get("captions") if isinstance(dados, dict) else None
+        except json.JSONDecodeError:
+            legendas = None
+    if legendas:
+        legenda = legendas.get("instagram") or legendas.get("facebook") or legendas.get("tiktok") or ""
+        yt = legendas.get("youtube_shorts") or {}
+        if isinstance(yt, dict):
+            titulo = yt.get("title") or ""
+            legenda = legenda or yt.get("description") or ""
+    registo = {
+        "fase": fase,
+        "motivo": motivo or "",
+        "legenda": legenda,
+        "titulo": titulo,
+        "texto": bruto or "",
+    }
+    if revisao is not None:
+        registo["revisao"] = {
+            "tese_video": revisao.tese_video,
+            "tese_legenda": revisao.tese_legenda,
+            "mesma_tese": revisao.mesma_tese,
+            "tom_brochura": revisao.tom_brochura,
+            "motivo": revisao.motivo,
+        }
+    return registo
+
+
 def _guardar_rejeitadas(state: AgentState, tentativas: list) -> None:
-    """Grava as tentativas rejeitadas para revisão. Não as escreve nos logs."""
+    """Acrescenta a execução ao ficheiro de rejeitadas. Não apaga execuções anteriores."""
     if not tentativas:
         return
     cliente = state.get("client_name") or "Desconhecido"
@@ -311,11 +366,75 @@ def _guardar_rejeitadas(state: AgentState, tentativas: list) -> None:
         pasta = caminho_dentro_de(_OUTPUTS, nome_cliente_seguro(cliente))
         os.makedirs(pasta, exist_ok=True)
         caminho = caminho_dentro_de(pasta, f"{base}_rejeitadas.json")
+        historico = []
+        if os.path.exists(caminho):
+            try:
+                with open(caminho, encoding="utf-8") as f:
+                    anterior = json.load(f)
+                if isinstance(anterior, list):
+                    historico = anterior
+            except (OSError, json.JSONDecodeError):
+                historico = []
+        historico.append({
+            "quando": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "tentativas": tentativas,
+        })
         with open(caminho, "w", encoding="utf-8") as f:
-            json.dump(tentativas, f, ensure_ascii=False, indent=2)
+            json.dump(historico, f, ensure_ascii=False, indent=2)
             f.write("\n")
     except (OSError, ValueError) as e:
         logger.warning("Não foi possível gravar as tentativas rejeitadas", extra={"error": str(e)})
+
+
+def _falha_com_rascunho(state, tentativas, melhor, ultima_gerada, extracao, revisao, erro: str) -> dict:
+    """Guarda a melhor tentativa como rascunho rejeitado e devolve erro. Não é legenda final."""
+    _guardar_rejeitadas(state, tentativas)
+    legendas = melhor
+    if legendas is None and ultima_gerada:
+        legendas = {"texto_bruto": ultima_gerada}
+    if not legendas:
+        return {"error": erro, "final_description": None}
+    motivos = {
+        "tese_video": getattr(revisao, "tese_video", "") if revisao else "",
+        "tese_legenda": getattr(revisao, "tese_legenda", "") if revisao else "",
+        "mesma_tese": bool(getattr(revisao, "mesma_tese", False)) if revisao else False,
+        "tom_brochura": bool(getattr(revisao, "tom_brochura", False)) if revisao else False,
+        "motivo": (getattr(revisao, "motivo", "") if revisao else "") or erro,
+        "fragmentos": [t.get("motivo") for t in tentativas if t.get("motivo")],
+    }
+    pacote = {
+        "client": state.get("client_name") or "Desconhecido",
+        "video": state.get("original_filename") or "video.mp4",
+        "video_id": state.get("video_file_id"),
+        "post_kind": state.get("post_kind") or "principal",
+        "scenario": (extracao.scenario or "").strip(),
+        "scenario_repeats_last": False,
+        "captions": legendas,
+        "estado": "rascunho_rejeitado",
+        "revisao": motivos,
+    }
+    _gravar_rascunho_rejeitado(state, pacote)
+    return {
+        "error": erro,
+        "final_description": None,
+        "content_package": pacote,
+        "rascunho_rejeitado": True,
+    }
+
+
+def _gravar_rascunho_rejeitado(state: AgentState, pacote: dict) -> None:
+    """Grava o rascunho rejeitado à parte. O nome deixa claro que não é a legenda final."""
+    cliente = state.get("client_name") or "Desconhecido"
+    base = os.path.splitext(os.path.basename(state.get("original_filename") or "video.mp4"))[0] or "video"
+    try:
+        pasta = caminho_dentro_de(_OUTPUTS, nome_cliente_seguro(cliente))
+        os.makedirs(pasta, exist_ok=True)
+        caminho = caminho_dentro_de(pasta, f"{base}_rascunho_rejeitado.json")
+        with open(caminho, "w", encoding="utf-8") as f:
+            json.dump(pacote, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    except (OSError, ValueError) as e:
+        logger.warning("Não foi possível gravar o rascunho rejeitado", extra={"error": str(e)})
 
 
 def _instrucoes_extracao(cenarios_conhecidos: list[str]) -> str:
@@ -368,7 +487,7 @@ def _escrever_e_validar(fornecedor, instrucoes, plataformas, allow_hashtags, all
         return None, None, str(e), texto
 
 
-def _rever(fornecedor, lista_proibida: str, legendas: dict, contexto) -> tuple[bool, str]:
+def _rever(fornecedor, lista_proibida: str, legendas: dict, contexto):
     """Revisão textual. Se o JSON for inválido, trata como rejeição."""
     instrucoes = (
         "És o revisor das legendas. Escreve a tese do vídeo e a tese da legenda. "
@@ -390,8 +509,7 @@ def _rever(fornecedor, lista_proibida: str, legendas: dict, contexto) -> tuple[b
             schema=schema_revisao(),
             contexto={**contexto, "stage": "review"},
         )
-        revisao = validar_revisao((bruto or "").strip())
-        return revisao.aceite, revisao.motivo
+        return validar_revisao((bruto or "").strip())
     except Exception as e:
         logger.error("Revisão das legendas falhou", extra={**contexto, "error": str(e)})
-        return False, "revisão inválida"
+        return RevisaoLegendas(aceite=False, motivo="revisão inválida")

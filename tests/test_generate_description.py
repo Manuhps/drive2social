@@ -72,6 +72,12 @@ def video(tmp_path):
     return str(caminho)
 
 
+@pytest.fixture(autouse=True)
+def outputs_temporarios(tmp_path, monkeypatch):
+    """Os rascunhos rejeitados não podem ir para o outputs/ do repositório."""
+    monkeypatch.setattr(G, "_OUTPUTS", str(tmp_path / "outputs"))
+
+
 def _json(dados=None):
     return json.dumps(dados or SAIDA_OK, ensure_ascii=False)
 
@@ -355,7 +361,10 @@ def test_legenda_com_material_e_rejeitada_e_diz_o_fragmento(video, tmp_path, mon
     assert LEGENDA_COM_MATERIAL not in estado["error"]
     rejeitadas = tmp_path / "outputs" / "loja" / "clip_rejeitadas.json"
     assert rejeitadas.exists()
-    assert "carvalho" in rejeitadas.read_text(encoding="utf-8")
+    texto_ficheiro = rejeitadas.read_text(encoding="utf-8")
+    assert "carvalho" in texto_ficheiro
+    assert LEGENDA_COM_MATERIAL in texto_ficheiro
+    assert "Sala de provas" in texto_ficheiro
 
 
 def test_palavra_comum_solta_nao_rejeita_a_legenda(video):
@@ -416,6 +425,46 @@ def test_revisao_rejeita_e_reescrita_boa_passa(video):
     # Extração + escrita + revisão + reescrita + segunda revisão
     assert fornecedor.gerar_json.call_count == 1
     assert fornecedor.gerar_json_texto.call_count == 4
+
+
+def test_revisao_final_guarda_rascunho_rejeitado(video, tmp_path):
+    fornecedor = _fornecedor(
+        texto=_json(_saida_com(LEGENDA_PARAFRASE, titulo="Como provar o café")),
+        extracao=EXTRACAO_LOJA,
+        revisao=REVISAO_NAO,
+        revisao_final=REVISAO_NAO,
+        texto_reescrita=_json(_saida_com(LEGENDA_PARAFRASE, titulo="Como provar o café")),
+    )
+    estado = _correr({
+        "client_name": "loja", "video_path": video, "original_filename": "clip.mp4",
+    }, fornecedor)
+    assert estado["error"]
+    assert estado["final_description"] is None
+    assert estado["rascunho_rejeitado"] is True
+    pacote = estado["content_package"]
+    assert pacote["estado"] == "rascunho_rejeitado"
+    assert pacote["captions"]["instagram"] == LEGENDA_PARAFRASE
+    assert pacote["revisao"]["mesma_tese"] is True
+    rascunho = tmp_path / "outputs" / "loja" / "clip_rascunho_rejeitado.json"
+    assert rascunho.exists()
+    rejeitadas = json.loads((tmp_path / "outputs" / "loja" / "clip_rejeitadas.json").read_text(encoding="utf-8"))
+    assert rejeitadas[-1]["tentativas"][-1]["fase"] == "revisao final"
+    assert rejeitadas[-1]["tentativas"][-1]["legenda"] == LEGENDA_PARAFRASE
+    assert rejeitadas[-1]["tentativas"][-1]["titulo"] == "Como provar o café"
+
+
+def test_ficheiro_de_rejeitadas_nao_apaga_execucao_anterior(video, tmp_path):
+    estado_base = {"client_name": "loja", "video_path": video, "original_filename": "clip.mp4"}
+    for _ in range(2):
+        _correr(estado_base, _fornecedor(
+            texto=_json(_saida_com(LEGENDA_COM_MATERIAL, titulo="Sala de provas")),
+            extracao=EXTRACAO_SALA,
+            texto_reescrita=_json(_saida_com(LEGENDA_COM_MATERIAL, titulo="Sala de provas")),
+        ))
+    historico = json.loads((tmp_path / "outputs" / "loja" / "clip_rejeitadas.json").read_text(encoding="utf-8"))
+    assert len(historico) == 2
+    assert historico[0]["quando"]
+    assert historico[1]["tentativas"][0]["legenda"] == LEGENDA_COM_MATERIAL
 
 
 def test_extracao_em_ingles_ou_com_gerundio_e_rejeitada(video):

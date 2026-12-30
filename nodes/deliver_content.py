@@ -121,6 +121,14 @@ def deliver_content_node(state: AgentState) -> dict:
             logger.info("Sem novos conteúdos para entregar", extra={"client": client_name, "stage": "deliver"})
             return {}
 
+        # Um rascunho rejeitado nunca segue para o Drive nem para uma publicação.
+        if (pacote or {}).get("estado") == "rascunho_rejeitado":
+            motivo = state.get("error") or "Rascunho rejeitado: não pode ser entregue."
+            logger.error("%s não entregue; o rascunho rejeitado não é uma legenda final", original_filename,
+                         extra={"client": client_name, "video_id": video_file_id, "stage": "deliver", "error": motivo})
+            _registar_erro(video_file_id, motivo, client_name)
+            return {"error": motivo}
+
         # 2. Houve erro num nó anterior ou a descrição está vazia: não entregar, registar o erro
         erro = state.get("error")
         if erro or not final_description:

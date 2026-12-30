@@ -113,6 +113,17 @@ def test_reescrita_nao_repete_factos():
     assert motivo is None
 
 
+def test_titulo_nao_copia_fragmento_comum_do_ecra():
+    extracao = dict(EXTRACAO)
+    extracao["on_screen_text"] = ["licenciamento."]
+    motivo = legendas_repetem_video(
+        _saida(REESCRITA, titulo="licenciamento"),
+        validar_extracao(extracao),
+        ["youtube_shorts"],
+    )
+    assert motivo is None
+
+
 def test_titulo_que_copia_o_ecra_e_rejeitado():
     motivo = legendas_repetem_video(
         _saida(REESCRITA, titulo="a data de torra importa"),

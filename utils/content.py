@@ -554,6 +554,15 @@ class PacoteEntrega(BaseModel):
     scenario: str
     scenario_repeats_last: bool
     captions: dict
+    # "aprovado" ou "rascunho_rejeitado". Um rascunho rejeitado nunca é legenda final.
+    estado: str = "aprovado"
+    revisao: dict | None = None
+
+    @model_validator(mode="after")
+    def _estado_conhecido(self):
+        if self.estado not in ("aprovado", "rascunho_rejeitado"):
+            raise ValueError("estado do pacote inválido")
+        return self
 
     @model_validator(mode="after")
     def _tipo_conhecido(self):

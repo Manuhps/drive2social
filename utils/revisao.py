@@ -181,6 +181,10 @@ def legendas_repetem_video(saida: SaidaGemini, extracao: ExtracaoVideo, platafor
         if rotulo == "youtube_shorts.title":
             titulo_n = normalizar_cenario(texto)
             for ecra in extracao.on_screen_text:
+                # A mesma regra dos factos: um fragmento comum ou curto, como «licenciamento.»,
+                # não chega para dizer que o título copia o ecrã. Uma expressão inteira continua a rejeitar.
+                if not _facto_util(ecra):
+                    continue
                 ecra_n = normalizar_cenario(ecra)
                 if titulo_n and ecra_n and (titulo_n in ecra_n or ecra_n in titulo_n):
                     return "youtube_shorts.title: copia o texto no ecrã"
