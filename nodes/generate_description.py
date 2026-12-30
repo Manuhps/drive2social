@@ -1,7 +1,9 @@
+import json
 import logging
 import os
 
 from agent.graph import AgentState
+from config.validation import caminho_dentro_de, nome_cliente_seguro
 from storage import db
 from utils.content import (
     PLATAFORMAS_POR_DEFEITO,
@@ -10,7 +12,6 @@ from utils.content import (
     acrescentar_nota_legal,
     formatar_txt,
     legendas_para_dict,
-    normalizar_cenario,
     schema_gemini,
     validar_limites_finais,
     validar_saida,
@@ -34,6 +35,9 @@ from utils.revisao import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Tentativas rejeitadas ficam em outputs/, fora do git, para revisão humana.
+_OUTPUTS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "outputs"))
 
 # Prompt de sistema fixo das legendas. O formato JSON não vive neste ficheiro.
 _CAMINHO_PROMPT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config", "prompt_legendas.txt"))
@@ -217,43 +221,65 @@ def generate_description_node(state: AgentState) -> dict:
         try:
             extracao = validar_extracao((bruto_extracao or "").strip())
         except ConteudoInvalido as e:
-            logger.error("Extração do vídeo falhou", extra={**contexto, "error": str(e)})
-            return {"error": f"Extração do vídeo falhou: {e}", "final_description": None}
+            # Uma segunda extração, ainda com o vídeo, se a primeira vier em inglês ou com gerúndio.
+            logger.info("Extração rejeitada; a repetir uma vez", extra={**contexto, "error": str(e)})
+            try:
+                bruto_extracao = fornecedor.gerar_json(
+                    video_path=video_path,
+                    instrucoes=_instrucoes_extracao(cenarios_conhecidos),
+                    pedido=PEDIDO_EXTRACAO,
+                    schema=schema_extracao(),
+                    contexto={**contexto, "stage": "extract"},
+                )
+                extracao = validar_extracao((bruto_extracao or "").strip())
+            except Exception as e2:
+                logger.error("Extração do vídeo falhou", extra={**contexto, "error": str(e2)})
+                return {"error": f"Extração do vídeo falhou: {e2}", "final_description": None}
 
         lista_proibida = texto_lista_proibida(extracao)
         instrucoes_escrita = instrucoes_escrita + "\n\n" + lista_proibida
 
-        saida, legendas, erro_escrita = _escrever_e_validar(
+        tentativas = []
+        saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
             fornecedor, instrucoes_escrita, plataformas,
             allow_hashtags, allow_emojis, legal_note, extracao, contexto,
         )
         if erro_escrita:
+            tentativas.append({"fase": "escrita", "motivo": erro_escrita, "texto": bruto_escrita})
             # Uma reescrita só de texto, sem novo upload, se a primeira falhar.
-            logger.info("Primeira escrita rejeitada; a pedir reescrita", extra=contexto)
-            saida, legendas, erro_escrita = _escrever_e_validar(
+            logger.info("Primeira escrita rejeitada; a pedir reescrita", extra={**contexto, "error": erro_escrita})
+            saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
                 fornecedor, instrucoes_escrita + "\nA versão anterior foi rejeitada: " + erro_escrita,
                 plataformas, allow_hashtags, allow_emojis, legal_note, extracao, contexto,
             )
+            if erro_escrita:
+                tentativas.append({"fase": "reescrita", "motivo": erro_escrita, "texto": bruto_escrita})
         if erro_escrita or saida is None or legendas is None:
+            _guardar_rejeitadas(state, tentativas)
             return {"error": f"Validação da saída falhou: {erro_escrita}", "final_description": None}
 
         # 2) Revisão: rejeita paráfrase e factos sem fonte. Sem o texto nos logs.
         aceite, motivo = _rever(fornecedor, lista_proibida, legendas, contexto)
         if not aceite:
             logger.info("Revisão rejeitou as legendas; a pedir reescrita", extra=contexto)
-            saida, legendas, erro_escrita = _escrever_e_validar(
+            saida, legendas, erro_escrita, bruto_escrita = _escrever_e_validar(
                 fornecedor,
                 instrucoes_escrita + "\nA revisão rejeitou a versão anterior: " + (motivo or "paráfrase ou facto sem fonte"),
                 plataformas, allow_hashtags, allow_emojis, legal_note, extracao, contexto,
             )
             if erro_escrita or saida is None or legendas is None:
+                tentativas.append({"fase": "reescrita", "motivo": erro_escrita, "texto": bruto_escrita})
+                _guardar_rejeitadas(state, tentativas)
                 return {"error": f"Validação da saída falhou: {erro_escrita}", "final_description": None}
             aceite, motivo = _rever(fornecedor, lista_proibida, legendas, contexto)
             if not aceite:
+                tentativas.append({"fase": "revisao", "motivo": motivo or "paráfrase ou facto sem fonte", "texto": ""})
+                _guardar_rejeitadas(state, tentativas)
                 return {"error": "Revisão das legendas falhou: paráfrase ou facto sem fonte",
                         "final_description": None}
 
-        cenario = normalizar_cenario(extracao.scenario) or saida.scenario
+        # O cenário fica com acentos, para a revisão humana. A comparação normaliza à parte.
+        cenario = (extracao.scenario or "").strip() or saida.scenario
         pacote = {
             "client": client_name,
             "video": state.get("original_filename") or "video.mp4",
@@ -275,11 +301,31 @@ def generate_description_node(state: AgentState) -> dict:
         return {"error": f"Erro inesperado na geração da descrição: {e}", "final_description": None}
 
 
+def _guardar_rejeitadas(state: AgentState, tentativas: list) -> None:
+    """Grava as tentativas rejeitadas para revisão. Não as escreve nos logs."""
+    if not tentativas:
+        return
+    cliente = state.get("client_name") or "Desconhecido"
+    base = os.path.splitext(os.path.basename(state.get("original_filename") or "video.mp4"))[0] or "video"
+    try:
+        pasta = caminho_dentro_de(_OUTPUTS, nome_cliente_seguro(cliente))
+        os.makedirs(pasta, exist_ok=True)
+        caminho = caminho_dentro_de(pasta, f"{base}_rejeitadas.json")
+        with open(caminho, "w", encoding="utf-8") as f:
+            json.dump(tentativas, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    except (OSError, ValueError) as e:
+        logger.warning("Não foi possível gravar as tentativas rejeitadas", extra={"error": str(e)})
+
+
 def _instrucoes_extracao(cenarios_conhecidos: list[str]) -> str:
     """Prompt curto da extração. Não pede legendas."""
     texto = (
         "Extrai o que o vídeo diz e mostra. Não escrevas legendas. "
-        "Não inventes factos. Se um número ou nome não estiver claro, deixa-o de fora. "
+        "Escreve tudo em português de Portugal, com acentos. Não uses gerúndio brasileiro "
+        "(«falando»); usa «a falar». Não inventes factos, divisões nem avaliações "
+        "como «luxo», «piscina» ou «jardim» se o vídeo não os mostrar. "
+        "Se um número ou nome não estiver claro, deixa-o de fora. "
         "Devolve JSON com scenario, transcript_short, spoken_claims, concrete_facts e on_screen_text."
     )
     if cenarios_conhecidos:
@@ -298,13 +344,13 @@ def _escrever_e_validar(fornecedor, instrucoes, plataformas, allow_hashtags, all
             contexto={**contexto, "stage": "write"},
         )
     except TimeoutError as e:
-        return None, None, str(e)
+        return None, None, str(e), ""
     except Exception as e:
-        return None, None, f"Servidor {fornecedor.nome} indisponível ou pedido rejeitado: {e}"
+        return None, None, f"Servidor {fornecedor.nome} indisponível ou pedido rejeitado: {e}", ""
 
     texto = (texto or "").strip()
     if not texto:
-        return None, None, "O modelo devolveu uma descrição vazia."
+        return None, None, "O modelo devolveu uma descrição vazia.", texto
     try:
         saida = validar_saida(
             texto, plataformas=plataformas,
@@ -316,19 +362,23 @@ def _escrever_e_validar(fornecedor, instrucoes, plataformas, allow_hashtags, all
         legendas = legendas_para_dict(saida, plataformas)
         legendas = acrescentar_nota_legal(legendas, legal_note)
         validar_limites_finais(legendas, plataformas)
-        return saida, legendas, None
+        return saida, legendas, None, texto
     except ConteudoInvalido as e:
         logger.error("Validação da saída falhou", extra={**contexto, "error": str(e)})
-        return None, None, str(e)
+        return None, None, str(e), texto
 
 
 def _rever(fornecedor, lista_proibida: str, legendas: dict, contexto) -> tuple[bool, str]:
     """Revisão textual. Se o JSON for inválido, trata como rejeição."""
     instrucoes = (
-        "És o revisor das legendas. Rejeita se alguma legenda repetir ou parafrasear "
-        "a lista proibida, ou se trouxer factos, benefícios ou números sem fonte. "
-        "Aceita se a legenda complementar o vídeo sem inventar. "
-        "Devolve JSON com aceite (boolean) e motivo (string curta, sem copiar a legenda).\n\n"
+        "És o revisor das legendas. Escreve a tese do vídeo e a tese da legenda. "
+        "Marca mesma_tese=true se a legenda disser a ideia central do vídeo por outras palavras, "
+        "mesmo sem repetir os factos. Marca tom_brochura=true se houver fórmulas abstratas "
+        "como «perceção de valor», «valor percebido» ou «entendimento profundo». "
+        "Rejeita se mesma_tese ou tom_brochura, se a legenda parafrasear a lista proibida, "
+        "ou se trouxer factos sem fonte. Aceita só se acrescentar um ângulo novo. "
+        "Devolve JSON com aceite, motivo, tese_video, tese_legenda, mesma_tese e tom_brochura. "
+        "O motivo é curto e não copia a legenda.\n\n"
         + lista_proibida
         + "\n\nLegendas a rever:\n"
         + str(legendas)

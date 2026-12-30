@@ -317,6 +317,15 @@ def test_reescritas_neutras_passam_validacao():
         assert saida.captions.instagram == texto
 
 
+def test_tom_de_brochura_e_rejeitado():
+    texto = (
+        "A perceção de valor muda quando há entendimento profundo da origem. "
+        "Vale a pena perguntar a data de torra antes de escolher."
+    )
+    with pytest.raises(ConteudoInvalido, match="brochura"):
+        validar_saida(_saida_com(texto), plataformas=["instagram"])
+
+
 def test_legendas_mas_inventadas_ainda_passam_so_o_formato():
     # A validação determinística ainda não apanha a paráfrase nem os factos inventados.
     # O título com «Por que» falha; a legenda com o material, sozinha, ainda passa o formato.

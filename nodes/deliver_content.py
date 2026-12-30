@@ -7,7 +7,7 @@ import threading
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
 from storage import db
-from utils.content import POST_KIND_PRINCIPAL, formatar_txt
+from utils.content import POST_KIND_PRINCIPAL, formatar_txt, normalizar_cenario
 from utils.retry import executar_com_retry
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,8 @@ def _cenario_repete_ultimo(client_name: str, post_kind: str, scenario: str | Non
     if post_kind != POST_KIND_PRINCIPAL or not scenario:
         return False
     ultimo = db.ultimo_cenario_principal(client_name, excluir_video_id=video_id)
-    return bool(ultimo) and ultimo == scenario
+    # Compara sem acentos, para «Escritório» e «escritorio» contarem como o mesmo cenário.
+    return bool(ultimo) and normalizar_cenario(ultimo) == normalizar_cenario(scenario)
 
 
 def deliver_content_node(state: AgentState) -> dict:

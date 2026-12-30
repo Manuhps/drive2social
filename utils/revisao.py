@@ -9,6 +9,7 @@ de erro não incluem transcrições nem o texto das legendas.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -18,6 +19,24 @@ from utils.content import ConteudoInvalido, SaidaGemini, normalizar_cenario
 # Factos concretos com menos de 5 caracteres normalizados são demasiado ambíguos
 # («sala», «9») e gerariam falsos positivos.
 _MIN_FACTO = 5
+
+# Palavras soltas demasiado comuns para rejeitar uma legenda só por as conterem.
+# «sucupira» não entra aqui: é um material concreto.
+_PALAVRAS_COMUNS = frozenset({
+    "licenciamento", "superior", "inferior", "moradia", "moradias", "projeto",
+    "projetos", "visita", "quarto", "quartos", "cozinha", "varanda", "entrada",
+    "sala", "casas", "imovel", "imoveis", "cliente", "clientes", "servico",
+})
+
+# Gerúndio brasileiro e inglês óbvio na extração. «quando» não é gerúndio.
+_GERUNDIO_BR_RE = re.compile(
+    r"\b(?!quando\b)\w+(?:ando|endo|indo)\b",
+    re.IGNORECASE,
+)
+_INGLES_RE = re.compile(
+    r"\b(?:luxury|pool|garden|the|with|shows|showing|modern|house|man|woman)\b",
+    re.IGNORECASE,
+)
 
 
 class ExtracaoVideo(BaseModel):
@@ -32,11 +51,15 @@ class ExtracaoVideo(BaseModel):
 
 
 class RevisaoLegendas(BaseModel):
-    """Resultado da revisão: aceite ou motivo curto, sem o texto das legendas."""
+    """Resultado da revisão: teses, tom e decisão. Sem o texto das legendas."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     aceite: bool
     motivo: str = ""
+    tese_video: str = ""
+    tese_legenda: str = ""
+    mesma_tese: bool = False
+    tom_brochura: bool = False
 
 
 def _erros_pydantic(erro: ValidationError) -> str:
@@ -68,24 +91,61 @@ def validar_extracao(dados: Any) -> ExtracaoVideo:
         raise ConteudoInvalido(f"JSON da extração inválido: {_erros_pydantic(e)}") from e
     if not normalizar_cenario(extracao.scenario):
         raise ConteudoInvalido("scenario vazio depois de normalizar")
+    _validar_lingua_extracao(extracao)
     return extracao
+
+
+def _textos_extracao(extracao: ExtracaoVideo) -> str:
+    partes = [extracao.scenario, extracao.transcript_short]
+    partes.extend(extracao.spoken_claims)
+    partes.extend(extracao.concrete_facts)
+    partes.extend(extracao.on_screen_text)
+    return " ".join(p for p in partes if p)
+
+
+def _validar_lingua_extracao(extracao: ExtracaoVideo) -> None:
+    """A extração tem de sair em PT-PT. Não inclui o texto na mensagem."""
+    texto = _textos_extracao(extracao)
+    if _GERUNDIO_BR_RE.search(texto):
+        raise ConteudoInvalido("extração: gerúndio brasileiro")
+    if _INGLES_RE.search(texto):
+        raise ConteudoInvalido("extração: texto em inglês ou avaliação inventada")
 
 
 def validar_revisao(dados: Any) -> RevisaoLegendas:
     bruto = _carregar_json(dados, "revisão")
     try:
-        return RevisaoLegendas.model_validate(bruto)
+        revisao = RevisaoLegendas.model_validate(bruto)
     except ValidationError as e:
         raise ConteudoInvalido(f"JSON da revisão inválido: {_erros_pydantic(e)}") from e
+    # Mesmo que o modelo diga aceite, a mesma tese ou o tom de brochura rejeitam.
+    if revisao.mesma_tese or revisao.tom_brochura:
+        revisao.aceite = False
+        if not revisao.motivo:
+            revisao.motivo = "paráfrase da tese ou tom de brochura"
+    return revisao
+
+
+def _facto_util(facto: str) -> bool:
+    """Um fragmento só conta se for concreto: várias palavras, número, ou termo raro."""
+    agulha = normalizar_cenario(facto)
+    if len(agulha) < _MIN_FACTO:
+        return False
+    tokens = agulha.split()
+    if len(tokens) == 1 and tokens[0] in _PALAVRAS_COMUNS:
+        return False
+    return True
 
 
 def _contem_facto(texto: str, facto: str) -> bool:
-    """Verdadeiro se o facto concreto aparece no texto, já normalizado."""
+    """Verdadeiro se o facto concreto aparece como expressão inteira no texto."""
+    if not _facto_util(facto):
+        return False
     agulha = normalizar_cenario(facto)
     palheiro = normalizar_cenario(texto)
-    if len(agulha) < _MIN_FACTO or not palheiro:
+    if not palheiro:
         return False
-    return agulha in palheiro
+    return re.search(rf"(?:^|\s){re.escape(agulha)}(?:\s|$)", palheiro) is not None
 
 
 def legendas_repetem_video(saida: SaidaGemini, extracao: ExtracaoVideo, plataformas: list[str]) -> str | None:
@@ -106,7 +166,8 @@ def legendas_repetem_video(saida: SaidaGemini, extracao: ExtracaoVideo, platafor
     for rotulo, texto in textos:
         for facto in factos:
             if _contem_facto(texto, facto):
-                return f"{rotulo}: repete um facto ou texto do vídeo"
+                # O fragmento vem da extração, não da legenda. Pode ir para o log.
+                return f"{rotulo}: repete o fragmento «{facto.strip()}»"
         # O título do YouTube não pode copiar o título no ecrã.
         if rotulo == "youtube_shorts.title":
             titulo_n = normalizar_cenario(texto)
@@ -150,8 +211,12 @@ def schema_revisao() -> dict:
         "properties": {
             "aceite": {"type": "boolean"},
             "motivo": {"type": "string"},
+            "tese_video": {"type": "string"},
+            "tese_legenda": {"type": "string"},
+            "mesma_tese": {"type": "boolean"},
+            "tom_brochura": {"type": "boolean"},
         },
-        "required": ["aceite", "motivo"],
+        "required": ["aceite", "motivo", "tese_video", "tese_legenda", "mesma_tese", "tom_brochura"],
     }
 
 

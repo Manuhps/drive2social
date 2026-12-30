@@ -10,24 +10,23 @@ from utils.revisao import (
 )
 
 EXTRACAO = {
-    "scenario": "visita a uma moradia",
-    "transcript_short": "Mostra o chão.",
-    "spoken_claims": ["descreve as divisões"],
-    "concrete_facts": ["sucupira", "master suite"],
-    "on_screen_text": ["Porque é que os clientes não discutem a comissão"],
+    "scenario": "visita a uma sala de provas",
+    "transcript_short": "Mostra o balcão.",
+    "spoken_claims": ["descreve a sala"],
+    "concrete_facts": ["carvalho", "prateleiras"],
+    "on_screen_text": ["Porque é que a data de torra importa"],
 }
 LEGENDA_MA = (
-    "A escolha de materiais naturais como a madeira de sucupira eleva o conforto térmico "
-    "e visual dos espaços. Este tipo de detalhe construtivo é fundamental para garantir "
-    "uma casa mais acolhedora e com maior durabilidade."
+    "A escolha de madeira de carvalho muda o aspeto da sala de provas. "
+    "Esse material aparece no balcão e nas prateleiras junto à montra."
 )
 REESCRITA = (
-    "Há casas que só se percebem ao vivo, e esta é uma delas. Numa visita, vale a pena "
-    "percorrer as divisões com calma e imaginar como seria o dia a dia ali, antes de decidir."
+    "Há cafés que só se percebem depois da primeira chávena. Vale a pena provar com calma "
+    "e notar se o amargor combina com o pequeno-almoço, antes de escolher o lote."
 )
 
 
-def _saida(legenda, titulo="Casas ao vivo"):
+def _saida(legenda, titulo="Café ao vivo"):
     return validar_saida({
         "scenario": "visita",
         "captions": {
@@ -41,7 +40,7 @@ def _saida(legenda, titulo="Casas ao vivo"):
 
 def test_extracao_valida():
     extracao = validar_extracao(EXTRACAO)
-    assert extracao.concrete_facts == ["sucupira", "master suite"]
+    assert extracao.concrete_facts == ["carvalho", "prateleiras"]
 
 
 def test_extracao_json_invalido():
@@ -49,14 +48,36 @@ def test_extracao_json_invalido():
         validar_extracao("{ nao")
 
 
+def test_extracao_rejeita_ingles_e_gerundio():
+    ingles = dict(EXTRACAO)
+    ingles["scenario"] = "a man showing a luxury house with a pool"
+    with pytest.raises(ConteudoInvalido, match="inglês"):
+        validar_extracao(ingles)
+    gerundio = dict(EXTRACAO)
+    gerundio["scenario"] = "um homem falando para a câmara"
+    with pytest.raises(ConteudoInvalido, match="gerúndio"):
+        validar_extracao(gerundio)
+
+
 def test_legenda_ma_repete_facto_concreto():
     motivo = legendas_repetem_video(
-        _saida(LEGENDA_MA, titulo="Visita a uma moradia"),
+        _saida(LEGENDA_MA, titulo="Sala de provas"),
         validar_extracao(EXTRACAO),
         ["instagram", "facebook", "tiktok", "youtube_shorts"],
     )
-    assert motivo and "repete" in motivo
+    assert motivo and "carvalho" in motivo
     assert LEGENDA_MA not in motivo
+
+
+def test_fragmento_comum_nao_conta_como_facto():
+    extracao = dict(EXTRACAO)
+    extracao["on_screen_text"] = ["licenciamento."]
+    motivo = legendas_repetem_video(
+        _saida("Antes de avançar, convém ler o licenciamento com calma. Vale a pena pedir o documento."),
+        validar_extracao(extracao),
+        ["instagram"],
+    )
+    assert motivo is None
 
 
 def test_reescrita_nao_repete_factos():
@@ -70,7 +91,7 @@ def test_reescrita_nao_repete_factos():
 
 def test_titulo_que_copia_o_ecra_e_rejeitado():
     motivo = legendas_repetem_video(
-        _saida(REESCRITA, titulo="os clientes não discutem a comissão"),
+        _saida(REESCRITA, titulo="a data de torra importa"),
         validar_extracao(EXTRACAO),
         ["youtube_shorts"],
     )
@@ -80,6 +101,9 @@ def test_titulo_que_copia_o_ecra_e_rejeitado():
 def test_revisao_aceite_e_rejeitada():
     assert validar_revisao({"aceite": True, "motivo": ""}).aceite is True
     assert validar_revisao({"aceite": False, "motivo": "parafraseia"}).aceite is False
+    # mesma_tese rejeita mesmo que o modelo tenha dito aceite.
+    forcada = validar_revisao({"aceite": True, "motivo": "", "mesma_tese": True})
+    assert forcada.aceite is False
 
 
 def test_schema_extracao_tem_campos_obrigatorios():
@@ -90,5 +114,5 @@ def test_schema_extracao_tem_campos_obrigatorios():
 
 def test_lista_proibida_inclui_factos_sem_ser_legenda():
     texto = texto_lista_proibida(validar_extracao(EXTRACAO))
-    assert "sucupira" in texto
+    assert "carvalho" in texto
     assert "Lista proibida" in texto

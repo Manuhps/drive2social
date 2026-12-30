@@ -23,42 +23,45 @@ EXTRACAO_OK = {
     "concrete_facts": ["quinta pequena"],
     "on_screen_text": ["Café de origem"],
 }
-REVISAO_OK = {"aceite": True, "motivo": ""}
-REVISAO_NAO = {"aceite": False, "motivo": "parafraseia o video"}
-
-# Excertos das legendas más e das reescritas (sem transcrições completas).
-LEGENDA_MA_DIOGO = (
-    "A forma como estruturamos a relação com o cliente dita o sucesso da negociação. "
-    "Quando demonstramos valor real e um acompanhamento personalizado em várias etapas, "
-    "o preço deixa de ser o único critério de decisão."
-)
-LEGENDA_MA_NELSON = (
-    "A escolha de materiais naturais como a madeira de sucupira eleva o conforto térmico "
-    "e visual dos espaços. Este tipo de detalhe construtivo é fundamental para garantir "
-    "uma casa mais acolhedora e com maior durabilidade."
-)
-REESCRITA_DIOGO = (
-    "Para um proprietário, discutir a comissão antes de perceber o que o serviço inclui "
-    "é comparar números sem saber o que está por trás deles. Pedir que lhe expliquem o "
-    "acompanhamento previsto, da angariação até à escritura, ajuda a perceber o que está a pagar."
-)
-REESCRITA_NELSON = (
-    "Há casas que só se percebem ao vivo, e esta é uma delas. Numa visita, vale a pena "
-    "percorrer as divisões com calma e imaginar como seria o dia a dia ali, antes de decidir."
-)
-EXTRACAO_DIOGO = {
-    "scenario": "pessoa sentada a falar",
-    "transcript_short": "Responde à objeção da comissão e descreve a abordagem.",
-    "spoken_claims": ["a comissão depende da abordagem", "reuniões em dois tempos"],
-    "concrete_facts": ["reuniões em dois tempos", "estudo de mercado"],
-    "on_screen_text": ["Porque é que os clientes não discutem a comissão"],
+REVISAO_OK = {
+    "aceite": True, "motivo": "", "tese_video": "origem do café",
+    "tese_legenda": "escolher com calma", "mesma_tese": False, "tom_brochura": False,
 }
-EXTRACAO_NELSON = {
-    "scenario": "visita a uma moradia",
-    "transcript_short": "Visita guiada com divisões e materiais.",
-    "spoken_claims": ["mostra a sala e o piso superior"],
-    "concrete_facts": ["sucupira", "lareira", "master suite"],
-    "on_screen_text": ["chão de sucupira"],
+REVISAO_NAO = {
+    "aceite": False, "motivo": "parafraseia o video", "tese_video": "método da loja",
+    "tese_legenda": "método da loja", "mesma_tese": True, "tom_brochura": False,
+}
+
+# Legendas inventadas. Não usam clientes nem vídeos reais.
+LEGENDA_PARAFRASE = (
+    "A forma como a loja prepara a prova de café resume o ritual da manhã. "
+    "Quando o cliente vê o método em várias etapas, o preço deixa de ser o único critério."
+)
+LEGENDA_COM_MATERIAL = (
+    "A escolha de madeira de carvalho muda o aspeto da sala de provas. "
+    "Esse material aparece no balcão e nas prateleiras junto à montra."
+)
+LEGENDA_BROCHURA = (
+    "A perceção de valor de um café de especialidade altera-se com o entendimento profundo da origem. "
+    "Focar na análise detalhada cria uma base de confiança que ultrapassa o preço."
+)
+REESCRITA_BOA = (
+    "Para quem compra café em grão, comparar só o preço deixa de fora a data de torra. "
+    "Pedir essa data ajuda a perceber o que se leva para casa."
+)
+EXTRACAO_LOJA = {
+    "scenario": "pessoa sentada a falar",
+    "transcript_short": "Explica o método de prova da loja.",
+    "spoken_claims": ["o método tem várias etapas", "o preço não é o único critério"],
+    "concrete_facts": ["prova em várias etapas"],
+    "on_screen_text": ["Como provamos o café"],
+}
+EXTRACAO_SALA = {
+    "scenario": "visita a uma sala de provas",
+    "transcript_short": "Mostra o balcão e as prateleiras.",
+    "spoken_claims": ["descreve a sala"],
+    "concrete_facts": ["carvalho", "prateleiras"],
+    "on_screen_text": ["balcão de carvalho"],
 }
 
 
@@ -137,7 +140,7 @@ def test_sucesso_devolve_descricao(video):
     estado = _correr({"client_name": "c", "video_path": video}, fornecedor)
     assert "error" not in estado
     assert set(estado) == {"final_description", "content_package", "scenario", "post_kind"}
-    assert estado["scenario"] == "escritorio"
+    assert estado["scenario"] == "Escritório"
     assert estado["post_kind"] == "principal"
     assert estado["content_package"]["captions"]["instagram"] == LEGENDA
     assert "Instagram" in estado["final_description"]
@@ -176,6 +179,7 @@ def test_prompt_context_vai_para_o_prompt(video):
 def test_resposta_vazia_define_error(video, texto):
     estado = _correr({"client_name": "c", "video_path": video}, _fornecedor(texto=texto))
     assert estado["error"]
+    assert "vazia" in estado["error"]
     assert estado["final_description"] is None
 
 
@@ -201,7 +205,9 @@ def test_template_e_prompt_de_sistema_em_todas_as_geracoes(video):
     ]
     prompt = _prompt_escrita(fornecedor)
     assert "És responsável por escrever as legendas" in prompt
-    assert "Nunca te baseies no nome do ficheiro" in prompt
+    assert "Não peças o vídeo nem te bases no nome do ficheiro" in prompt
+    assert "Analisa o vídeo anexado" not in prompt
+    assert "português de Portugal" in fornecedor.gerar_json.call_args.kwargs["instrucoes"]
     assert "Lista proibida" in prompt
     schema = fornecedor.gerar_json_texto.call_args_list[0].kwargs["schema"]
     assert schema["required"] == ["scenario", "captions"]
@@ -333,57 +339,97 @@ def test_cenarios_conhecidos_vao_para_o_prompt(video, db_isolada):
     assert "carro" in _prompt_escrita(fornecedor)
 
 
-def test_legenda_ma_do_nelson_e_rejeitada_por_repetir_facto(video):
-    # A legenda má cita a sucupira, que está nos factos concretos da extração.
+def test_legenda_com_material_e_rejeitada_e_diz_o_fragmento(video, tmp_path, monkeypatch):
+    # O material concreto continua a ser rejeitado, e o fragmento aparece no erro.
+    monkeypatch.setattr(G, "_OUTPUTS", str(tmp_path / "outputs"))
     fornecedor = _fornecedor(
-        texto=_json(_saida_com(LEGENDA_MA_NELSON, titulo="Visita a uma moradia")),
-        extracao=EXTRACAO_NELSON,
-        texto_reescrita=_json(_saida_com(LEGENDA_MA_NELSON, titulo="Visita a uma moradia")),
+        texto=_json(_saida_com(LEGENDA_COM_MATERIAL, titulo="Sala de provas")),
+        extracao=EXTRACAO_SALA,
+        texto_reescrita=_json(_saida_com(LEGENDA_COM_MATERIAL, titulo="Sala de provas")),
     )
-    estado = _correr({"client_name": "Nelson Galhofo", "video_path": video}, fornecedor)
+    estado = _correr({
+        "client_name": "loja", "video_path": video, "original_filename": "clip.mp4",
+    }, fornecedor)
     assert estado["error"]
-    assert LEGENDA_MA_NELSON not in estado["error"]
-    assert "sucupira" not in estado["error"]
+    assert "carvalho" in estado["error"]
+    assert LEGENDA_COM_MATERIAL not in estado["error"]
+    rejeitadas = tmp_path / "outputs" / "loja" / "clip_rejeitadas.json"
+    assert rejeitadas.exists()
+    assert "carvalho" in rejeitadas.read_text(encoding="utf-8")
 
 
-def test_legenda_ma_do_diogo_e_rejeitada_pela_revisao(video):
-    # A paráfrase do Diogo não cita um facto concreto; a revisão rejeita-a.
+def test_palavra_comum_solta_nao_rejeita_a_legenda(video):
+    # «licenciamento.» sozinho não pode fazer falhar uma legenda que usa a palavra comum.
+    extracao = dict(EXTRACAO_OK)
+    extracao["on_screen_text"] = ["licenciamento."]
+    legenda = "Antes de avançar, convém ler o licenciamento com calma. Vale a pena pedir o documento em papel."
+    estado = _correr(
+        {"client_name": "c", "video_path": video},
+        _fornecedor(texto=_json(_saida_com(legenda, titulo="Documentos da obra")), extracao=extracao),
+    )
+    assert estado.get("error") is None
+
+
+def test_parafrase_inventada_e_rejeitada_pela_revisao(video):
     fornecedor = _fornecedor(
-        texto=_json(_saida_com(LEGENDA_MA_DIOGO, titulo="O valor não é um único número")),
-        extracao=EXTRACAO_DIOGO,
+        texto=_json(_saida_com(LEGENDA_PARAFRASE, titulo="Como provar o café")),
+        extracao=EXTRACAO_LOJA,
         revisao=REVISAO_NAO,
         revisao_final=REVISAO_NAO,
-        texto_reescrita=_json(_saida_com(LEGENDA_MA_DIOGO, titulo="O valor não é um único número")),
+        texto_reescrita=_json(_saida_com(LEGENDA_PARAFRASE, titulo="Como provar o café")),
     )
-    estado = _correr({"client_name": "Diogo Calixto", "video_path": video}, fornecedor)
+    estado = _correr({"client_name": "loja", "video_path": video}, fornecedor)
     assert estado["error"]
     assert "Revisão" in estado["error"]
-    assert LEGENDA_MA_DIOGO not in estado["error"]
+    assert LEGENDA_PARAFRASE not in estado["error"]
 
 
-def test_reescritas_do_central_passam_com_ia_simulada(video):
-    for legenda, extracao, titulo in (
-        (REESCRITA_DIOGO, EXTRACAO_DIOGO, "O valor não é um único número"),
-        (REESCRITA_NELSON, EXTRACAO_NELSON, "Casas que se percebem ao vivo"),
-    ):
-        estado = _correr(
-            {"client_name": "c", "video_path": video},
-            _fornecedor(texto=_json(_saida_com(legenda, titulo=titulo)), extracao=extracao),
-        )
-        assert estado.get("error") is None
-        assert estado["content_package"]["captions"]["instagram"] == legenda
+def test_tom_de_brochura_e_rejeitado_na_validacao(video):
+    estado = _correr(
+        {"client_name": "c", "video_path": video},
+        _fornecedor(texto=_json(_saida_com(LEGENDA_BROCHURA, titulo="Café com calma"))),
+    )
+    assert estado["error"]
+    assert "brochura" in estado["error"]
+    assert LEGENDA_BROCHURA not in estado["error"]
+
+
+def test_reescrita_neutra_passa_com_ia_simulada(video):
+    estado = _correr(
+        {"client_name": "c", "video_path": video},
+        _fornecedor(texto=_json(_saida_com(REESCRITA_BOA, titulo="A data de torra importa")), extracao=EXTRACAO_LOJA),
+    )
+    assert estado.get("error") is None
+    assert estado["content_package"]["captions"]["instagram"] == REESCRITA_BOA
 
 
 def test_revisao_rejeita_e_reescrita_boa_passa(video):
     fornecedor = _fornecedor(
-        texto=_json(_saida_com(LEGENDA_MA_DIOGO, titulo="O valor não é um único número")),
-        extracao=EXTRACAO_DIOGO,
+        texto=_json(_saida_com(LEGENDA_PARAFRASE, titulo="Como provar o café")),
+        extracao=EXTRACAO_LOJA,
         revisao=REVISAO_NAO,
-        texto_reescrita=_json(_saida_com(REESCRITA_DIOGO, titulo="O valor não é um único número")),
+        texto_reescrita=_json(_saida_com(REESCRITA_BOA, titulo="A data de torra importa")),
     )
     estado = _correr({"client_name": "c", "video_path": video}, fornecedor)
     assert estado.get("error") is None
-    assert estado["content_package"]["captions"]["instagram"] == REESCRITA_DIOGO
+    assert estado["content_package"]["captions"]["instagram"] == REESCRITA_BOA
     # Extração + escrita + revisão + reescrita + segunda revisão
     assert fornecedor.gerar_json.call_count == 1
     assert fornecedor.gerar_json_texto.call_count == 4
+
+
+def test_extracao_em_ingles_ou_com_gerundio_e_rejeitada(video):
+    ma = dict(EXTRACAO_OK)
+    ma["scenario"] = "a man showing a luxury house with a pool"
+    fornecedor = _fornecedor(extracao=ma)
+    # A segunda extração também vem má: gerar_json devolve sempre a mesma.
+    estado = _correr({"client_name": "c", "video_path": video}, fornecedor)
+    assert estado["error"]
+    assert "Extração" in estado["error"]
+    assert "luxury" not in estado["error"]
+
+    gerundio = dict(EXTRACAO_OK)
+    gerundio["scenario"] = "um homem falando para a camara"
+    estado = _correr({"client_name": "c", "video_path": video}, _fornecedor(extracao=gerundio))
+    assert estado["error"]
+    assert "gerúndio" in estado["error"]
