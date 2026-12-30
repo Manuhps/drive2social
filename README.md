@@ -29,7 +29,7 @@ O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a p
 2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
 3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
 4. **generate_description:** envia o vídeo ao fornecedor, extrai o que é dito e mostrado, escreve as legendas com essa lista como proibida e revê o resultado. Valida o formato e, se houver `legal_note`, acrescenta-a no fim. No Gemini, o ficheiro remoto é sempre apagado. No OpenRouter, o MP4 local segue codificado só no pedido de extração.
-5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
+5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. Um pacote com `estado: rascunho_rejeitado` nunca é enviado nem marcado como entregue. O MP4 temporário é sempre apagado.
 6. **Transversal:** chamadas ao Drive e ao fornecedor de LLM com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
 Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
@@ -250,7 +250,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
 - As legendas são um rascunho validado em código e revistas pelo modelo; a revisão humana continua a ser necessária. A transcrição extraída não é gravada em `outputs/` nem nos logs.
-- Cada vídeo usa 3 chamadas de geração no caminho feliz (extração, escrita, revisão) e até 6 se a extração for repetida e houver reescrita. As tentativas rejeitadas ficam em `outputs/`.
+- Cada vídeo usa 3 chamadas de geração no caminho feliz (extração, escrita, revisão) e até 6 se a extração for repetida e houver reescrita. Se a revisão final rejeitar, a melhor tentativa fica em `outputs/` como `rascunho_rejeitado`, com os motivos. Esse ficheiro não é uma legenda final. As tentativas rejeitadas acumulam-se em `<video>_rejeitadas.json`, com o texto completo.
 - A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
 - O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).

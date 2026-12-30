@@ -338,6 +338,18 @@ def run_local(args) -> int:
         "caption_examples": cliente.caption_examples,
     }
     resultado = generate_description_node(estado)
+    if resultado.get("rascunho_rejeitado"):
+        pacote = resultado.get("content_package") or {}
+        revisao = pacote.get("revisao") or {}
+        print("REJEITADA")
+        print(revisao.get("motivo") or resultado.get("error") or "")
+        legendas = pacote.get("captions") or {}
+        texto = legendas.get("instagram") or legendas.get("texto_bruto") or ""
+        if texto:
+            print(texto)
+        logger.error("Geração local rejeitada; o rascunho não é uma legenda final",
+                     extra={"client": cliente.name, "error": resultado.get("error")})
+        return SAIDA_FALHAS
     if resultado.get("error") or not resultado.get("final_description"):
         logger.error("Geração local falhou", extra={"client": cliente.name, "error": resultado.get("error")})
         return SAIDA_FALHAS

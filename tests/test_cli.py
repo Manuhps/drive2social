@@ -210,6 +210,26 @@ def test_local_video_grava_outputs_sem_drive_nem_apagar_origem(ambiente, tmp_pat
     assert (saida / "loja" / "clip.json").exists()
 
 
+def test_local_video_mostra_rascunho_rejeitado(ambiente, tmp_path, monkeypatch, capsys):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"mp4")
+    monkeypatch.setattr(main, "OUTPUTS_DIR", str(tmp_path / "outputs"))
+    pacote = {
+        "estado": "rascunho_rejeitado",
+        "captions": {"instagram": "Texto para editar. Segunda frase."},
+        "revisao": {"motivo": "mesma tese do vídeo"},
+    }
+    with mock.patch.object(main, "generate_description_node", return_value={
+        "error": "Revisão das legendas falhou", "final_description": None,
+        "content_package": pacote, "rascunho_rejeitado": True,
+    }), mock.patch.object(main, "validar_config_llm", return_value={"fornecedor": "gemini", "modelo": "m"}):
+        assert main.main(["--local-video", str(video), "--client", "loja"]) == main.SAIDA_FALHAS
+    saida = capsys.readouterr().out
+    assert "REJEITADA" in saida
+    assert "mesma tese do vídeo" in saida
+    assert "Texto para editar" in saida
+
+
 def test_local_video_mostra_legenda_e_nao_substitui_outputs(ambiente, tmp_path, monkeypatch, capsys):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"mp4")

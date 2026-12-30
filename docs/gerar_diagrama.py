@@ -31,7 +31,7 @@ CAIXAS = [
     ("drive", 37, 232, 170, 104, "Google Drive", ["pasta por cliente", "OAuth2", "vídeos MP4"], EXTERNO, EXTERNO_BORDA, False),
     ("fetch", 229, 232, 170, 104, "fetch_video", ["lista vídeos novos", "regista discovered", "descarrega o MP4"], FUNDO, BORDA, False),
     ("gen", 421, 232, 170, 104, "generate_description", ["extrai, escreve, revê", "JSON por plataforma", "valida as legendas"], FUNDO, BORDA, False),
-    ("deliver", 613, 232, 170, 104, "deliver_content", [".txt + .json locais", "envia o .txt ao Drive", "caption_drafted / error"], FUNDO, BORDA, False),
+    ("deliver", 613, 232, 170, 104, "deliver_content", [".txt + .json locais", "recusa rascunho rejeitado", "caption_drafted / error"], FUNDO, BORDA, False),
     ("sqlite", 37, 412, 236, 92, "SQLite (WAL)", ["máquina de 10 estados", "tabelas videos + posts"], ESTADO, BORDA, False),
     ("retry", 292, 412, 236, 92, "Retries (tenacity)", ["backoff em 408 / 429 / 5xx", "fail-fast em 4xx"], ESTADO, BORDA, False),
     ("log", 547, 412, 236, 92, "Logging estruturado", ["text ou json", "máscara de segredos"], ESTADO, BORDA, False),
