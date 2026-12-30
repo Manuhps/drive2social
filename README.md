@@ -29,7 +29,7 @@ O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a p
 2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
 3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
 4. **generate_description:** envia o vídeo ao fornecedor, extrai o que é dito e mostrado, escreve as legendas com essa lista como proibida e revê o resultado. Valida o formato e, se houver `legal_note`, acrescenta-a no fim. No Gemini, o ficheiro remoto é sempre apagado. No OpenRouter, o MP4 local segue codificado só no pedido de extração.
-5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
+5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. Um pacote com `estado: rascunho_rejeitado` nunca é enviado nem marcado como entregue. O MP4 temporário é sempre apagado.
 6. **Transversal:** chamadas ao Drive e ao fornecedor de LLM com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
 Detalhes técnicos em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
@@ -46,13 +46,14 @@ drive2social/
 │   ├── schemas.py              # Validação do clients.json com Pydantic v2
 │   ├── validation.py           # Validação de IDs e proteção contra path traversal
 │   ├── prompt_legendas.txt     # Prompt de sistema fixo das legendas
-│   └── clients.example.json    # Exemplo de configuração de clientes
+│   └── clients.example.json    # Exemplo de configuração de clientes (público e legendas aprovadas)
 ├── nodes/
 │   ├── fetch_video.py          # Autenticação, listagem paginada e download do Drive
 │   ├── generate_description.py # Análise do vídeo e geração das legendas por plataforma
 │   └── deliver_content.py      # Gravação do .txt/.json, upload, estado e limpeza
 ├── utils/
 │   ├── content.py              # Validação determinística das legendas e do cenário
+│   ├── revisao.py              # Extração do vídeo, confronto com as legendas e revisão
 │   ├── llm.py                  # Interface comum e escolha do fornecedor (Gemini ou OpenRouter)
 │   ├── llm_gemini.py           # Fornecedor Gemini (upload, polling, JSON estruturado)
 │   ├── llm_openrouter.py       # Fornecedor OpenRouter (vídeo local em base64, Responses API)
@@ -76,7 +77,7 @@ drive2social/
 
 Gerados localmente e ignorados pelo git: `.env`, `credentials.json`, `config/token.json`, `config/clients.json`, `database/` (base de dados SQLite e o antigo `processed_videos.json`, se existir) e `outputs/`.
 
-**Já existe (Fase 3a):** saída estruturada por plataforma, validação das legendas e sinalização de cenário repetido. **Ainda não existe:** limite de 24 horas do TikTok, agendamento e Postiz. Ver [Roadmap](#roadmap).
+**Já existe (Fase 3a):** saída estruturada por plataforma, validação das legendas e sinalização de cenário repetido. A geração extrai o vídeo, escreve com lista proibida e revê o rascunho. **Ainda não existe:** limite de 24 horas do TikTok, agendamento e Postiz. Ver [Roadmap](#roadmap).
 
 ## Instalação e configuração
 
@@ -115,8 +116,8 @@ Exemplo de `config/clients.json`:
 | Campo | Obrigatório | Descrição |
 |---|---|---|
 | `name` | Sim | Nome do cliente (o antigo `client_name` continua a ser aceite) |
-| `drive_folder_id` | Sim | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`) |
-| `prompt_context` | Não | Contexto extra para o prompt (tom, produto, público). O contexto prevalece sobre as regras gerais de estilo, mas a validação determinística continua a aplicar-se |
+| `drive_folder_id` | Sim na pipeline do Drive | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`). No `--local-video` pode omitir-se |
+| `prompt_context` | Não | Contexto extra para o prompt (tom, produto, regras). O contexto prevalece sobre as regras gerais de estilo, mas a validação determinística continua a aplicar-se |
 | `active` | Não (`true`) | `false` exclui o cliente das execuções |
 | `max_videos_per_run` | Não (5) | Máximo de vídeos por execução (>= 1) |
 | `platforms` | Não (as 4) | `instagram`, `facebook`, `tiktok`, `youtube_shorts` |
@@ -143,10 +144,13 @@ O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema p
 | `python main.py --retry-failed` | Processa só os vídeos em estado `error` na base de dados |
 | `python main.py --stats` | Resumo de vídeos por cliente e estado (sem Drive nem modelo) |
 | `python main.py --post-kind teste` | Sobrepõe o tipo de publicação de todos os clientes desta execução |
+| `python main.py --local-video clip.mp4 --client loja` | Gera legendas a partir de um MP4 local, grava em `outputs/` e não usa o Drive |
 | `python main.py --log-format json --log-level DEBUG` | Sobrepõe `LOG_FORMAT` e `LOG_LEVEL` |
 | `pytest -v` | Corre os testes (sem chamadas a APIs reais) |
 | `ruff check .` | Lint |
 | `pip-audit -r requirements.txt` | Auditoria de vulnerabilidades nas dependências |
+
+O `--local-video` exige um único `--client`. Não combina com `--dry-run` nem com `--retry-failed`. Não precisa de credenciais do Drive, não envia o `.txt` para o Drive, não apaga o MP4 de origem e não marca o vídeo no SQLite. Neste modo o `drive_folder_id` pode faltar. A legenda aparece no terminal. Se já existir um `.txt` ou `.json` com o mesmo nome, a nova execução grava `nome-2.txt` em vez de substituir o anterior.
 
 Códigos de saída: `0` sem falhas, `1` com vídeos falhados, `2` erro de configuração ou de argumentos.
 
@@ -245,7 +249,8 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 **Limitações atuais**
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
-- As legendas são um rascunho validado em código; a revisão humana continua a ser necessária.
+- As legendas são um rascunho validado em código e revistas pelo modelo; a revisão humana continua a ser necessária. A transcrição extraída não é gravada em `outputs/` nem nos logs.
+- Cada vídeo usa 3 chamadas de geração no caminho feliz (extração, escrita, revisão) e até 6 se a extração for repetida e houver reescrita. Se a revisão final rejeitar, a melhor tentativa fica em `outputs/` como `rascunho_rejeitado`, com os motivos. Esse ficheiro não é uma legenda final. As tentativas rejeitadas acumulam-se em `<video>_rejeitadas.json`, com o texto completo.
 - A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
 - O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).

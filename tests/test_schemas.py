@@ -95,6 +95,14 @@ def test_modelo_direto():
     assert cliente.allow_hashtags is False and cliente.post_kind == "principal"
 
 
+def test_drive_folder_id_pode_faltar_so_quando_nao_e_exigido(tmp_path):
+    caminho = _gravar(tmp_path, [{"name": "loja"}])
+    clientes = load_clients_config(caminho, exigir_drive=False)
+    assert clientes[0].drive_folder_id is None
+    with pytest.raises(ConfigError, match="drive_folder_id"):
+        load_clients_config(caminho)
+
+
 def test_campos_novos_do_cliente(tmp_path):
     clientes = load_clients_config(_gravar(tmp_path, [{
         "name": "loja", "drive_folder_id": "p1",

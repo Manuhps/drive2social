@@ -21,7 +21,7 @@ from utils.content import ConteudoInvalido, SaidaGemini, normalizar_cenario
 _MIN_FACTO = 5
 
 # Palavras soltas demasiado comuns para rejeitar uma legenda só por as conterem.
-# «sucupira» não entra aqui: é um material concreto.
+# Um material concreto, como «carvalho», continua a ser rejeitado.
 _PALAVRAS_COMUNS = frozenset({
     "licenciamento", "superior", "inferior", "moradia", "moradias", "projeto",
     "projetos", "visita", "quarto", "quartos", "cozinha", "varanda", "entrada",

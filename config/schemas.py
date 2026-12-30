@@ -30,7 +30,8 @@ class ClientConfig(BaseModel):
 
     # Aceita "name" ou o antigo "client_name" (compatibilidade com ficheiros existentes)
     name: str = Field(min_length=1, validation_alias=AliasChoices("name", "client_name"))
-    drive_folder_id: str
+    # Obrigatório na pipeline do Drive. No --local-video pode ficar vazio.
+    drive_folder_id: str | None = None
     # Contexto extra para o prompt (tom, produto, público). Opcional para manter compatibilidade.
     prompt_context: str | None = None
     active: bool = True
@@ -57,7 +58,9 @@ class ClientConfig(BaseModel):
 
     @field_validator("drive_folder_id")
     @classmethod
-    def _id_drive(cls, valor: str) -> str:
+    def _id_drive(cls, valor: str | None) -> str | None:
+        if valor is None or valor == "":
+            return None
         return validar_drive_folder_id(valor)
 
     @field_validator("prompt_context")
@@ -144,7 +147,7 @@ def _formatar_erros(erro: ValidationError) -> str:
     return "\n".join(linhas)
 
 
-def load_clients_config(caminho: str) -> list[ClientConfig]:
+def load_clients_config(caminho: str, *, exigir_drive: bool = True) -> list[ClientConfig]:
     """Lê e valida o ficheiro de clientes. Lança ConfigError com mensagem clara se algo estiver errado."""
     if not os.path.exists(caminho):
         raise ConfigError(
@@ -159,6 +162,15 @@ def load_clients_config(caminho: str) -> list[ClientConfig]:
     except OSError as e:
         raise ConfigError(f"Não foi possível ler {caminho}: {e}") from e
     try:
-        return ClientsFileConfig.model_validate(dados).root
+        clientes = ClientsFileConfig.model_validate(dados).root
     except ValidationError as e:
         raise ConfigError(f"Configuração de clientes inválida em {caminho}:\n{_formatar_erros(e)}") from e
+    if exigir_drive:
+        sem_pasta = [c.name for c in clientes if not c.drive_folder_id]
+        if sem_pasta:
+            raise ConfigError(
+                "Configuração de clientes inválida: drive_folder_id em falta para: "
+                + ", ".join(sem_pasta)
+                + ". Só o --local-video pode omitir a pasta do Drive."
+            )
+    return clientes

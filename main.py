@@ -6,9 +6,11 @@ Exemplos:
     python main.py --client loja --dry-run  # só mostra o que seria processado
     python main.py --retry-failed           # volta a tentar os vídeos em erro
     python main.py --stats                  # resumo por cliente e estado
+    python main.py --local-video clip.mp4 --client loja  # legendas sem Drive
 """
 import argparse
 import concurrent.futures
+import json
 import logging
 import os
 import sys
@@ -19,10 +21,12 @@ from langgraph.graph import END, START, StateGraph
 import config.settings as settings
 from agent.graph import AgentState
 from config.schemas import ClientConfig, ConfigError, load_clients_config
+from config.validation import caminho_dentro_de, nome_cliente_seguro
 from nodes.deliver_content import deliver_content_node
 from nodes.fetch_video import fetch_video_node, get_unprocessed_videos_list
 from nodes.generate_description import generate_description_node
 from storage import db
+from utils.content import formatar_txt
 from utils.llm import ConfigLLMInvalida, validar_config_llm
 from utils.logging_config import configurar_logging
 
@@ -35,6 +39,7 @@ MAX_WORKERS = 5
 VIDEOS_POR_EXECUCAO = 5
 _RAIZ = os.path.dirname(os.path.abspath(__file__))
 CLIENTS_FILE = os.path.join(_RAIZ, "config", "clients.json")
+OUTPUTS_DIR = os.path.join(_RAIZ, "outputs")
 # Ficheiro de estado antigo (antes do SQLite), importado uma vez no arranque
 LEGACY_JSON_PATH = os.path.join(_RAIZ, "database", "processed_videos.json")
 
@@ -110,6 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Nível dos logs (por defeito LOG_LEVEL ou 'INFO').")
     parser.add_argument("--post-kind", choices=["principal", "teste"], default=None,
                         help="Sobrepõe o tipo de publicação do cliente (principal ou teste). Por defeito usa a configuração.")
+    parser.add_argument("--local-video", metavar="FICHEIRO",
+                        help="Gera legendas a partir de um MP4 local, sem Google Drive. Exige um único --client.")
     return parser
 
 
@@ -271,7 +278,126 @@ def main(argv: list[str] | None = None) -> int:
         return SAIDA_CONFIG
     if args.stats:
         return print_stats()
+    if args.local_video:
+        return run_local(args)
     return run(args)
+
+
+def _validar_video_local(caminho: str) -> str:
+    """Confirma que o caminho é um MP4 existente. Não aceita outros tipos."""
+    if not caminho or not str(caminho).lower().endswith(".mp4"):
+        raise ConfigError("O --local-video tem de ser um ficheiro .mp4.")
+    real = os.path.realpath(caminho)
+    if not os.path.isfile(real):
+        raise ConfigError(f"Vídeo local não encontrado: {caminho}")
+    return real
+
+
+def run_local(args) -> int:
+    """
+    Gera legendas para um MP4 local. Não lista, não descarrega e não escreve no Drive.
+    Não apaga o ficheiro de origem e não marca o vídeo no SQLite.
+    """
+    if args.retry_failed or args.dry_run:
+        logger.error("--local-video não se combina com --retry-failed nem com --dry-run.", extra={"stage": "config"})
+        return SAIDA_CONFIG
+    if not args.client or len(args.client) != 1:
+        logger.error("--local-video exige um único --client.", extra={"stage": "config"})
+        return SAIDA_CONFIG
+    try:
+        video_path = _validar_video_local(args.local_video)
+        clientes = select_clients(load_clients_config(CLIENTS_FILE, exigir_drive=False), args.client)
+        config_llm = validar_config_llm()
+    except (ConfigError, ConfigLLMInvalida) as e:
+        logger.error(str(e), extra={"stage": "config"})
+        return SAIDA_CONFIG
+    if not clientes:
+        logger.error("Cliente inativo ou inexistente.", extra={"stage": "config"})
+        return SAIDA_CONFIG
+
+    cliente = clientes[0]
+    logger.info("Fornecedor de LLM: %s (%s)", config_llm["fornecedor"], config_llm["modelo"], extra={"stage": "config"})
+    tipo = args.post_kind or cliente.post_kind
+    estado = {
+        "client_name": cliente.name,
+        "drive_folder_id": None,
+        "video_path": video_path,
+        "video_file_id": None,
+        "original_filename": os.path.basename(video_path),
+        "final_description": None,
+        "error": None,
+        "prompt_context": cliente.prompt_context,
+        "platforms": cliente.platforms,
+        "allow_hashtags": cliente.allow_hashtags,
+        "allow_emojis": cliente.allow_emojis,
+        "post_kind": tipo,
+        "content_package": None,
+        "scenario": None,
+        "legal_note": cliente.legal_note,
+        "audience": cliente.audience,
+        "caption_examples": cliente.caption_examples,
+    }
+    resultado = generate_description_node(estado)
+    if resultado.get("rascunho_rejeitado"):
+        pacote = resultado.get("content_package") or {}
+        revisao = pacote.get("revisao") or {}
+        print("REJEITADA")
+        print(revisao.get("motivo") or resultado.get("error") or "")
+        legendas = pacote.get("captions") or {}
+        texto = legendas.get("instagram") or legendas.get("texto_bruto") or ""
+        if texto:
+            print(texto)
+        logger.error("Geração local rejeitada; o rascunho não é uma legenda final",
+                     extra={"client": cliente.name, "error": resultado.get("error")})
+        return SAIDA_FALHAS
+    if resultado.get("error") or not resultado.get("final_description"):
+        logger.error("Geração local falhou", extra={"client": cliente.name, "error": resultado.get("error")})
+        return SAIDA_FALHAS
+
+    pacote = resultado.get("content_package") or {}
+    texto = resultado["final_description"]
+    if pacote:
+        texto = formatar_txt(pacote)
+    base = os.path.splitext(os.path.basename(video_path))[0] or "video"
+    try:
+        pasta = caminho_dentro_de(OUTPUTS_DIR, nome_cliente_seguro(cliente.name))
+        os.makedirs(pasta, exist_ok=True)
+        txt_path, json_path = _caminhos_locais_livres(pasta, base)
+        if os.path.basename(txt_path) != f"{base}.txt":
+            logger.warning(
+                "Já existiam outputs de uma execução anterior; a gravar em %s",
+                os.path.basename(txt_path),
+                extra={"client": cliente.name, "stage": "local"},
+            )
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write(texto)
+        if pacote:
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(pacote, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+    except (OSError, ValueError) as e:
+        logger.error("Não foi possível gravar os outputs locais", extra={"client": cliente.name, "error": str(e)})
+        return SAIDA_FALHAS
+
+    # A legenda vai para o terminal para não ser preciso abrir o ficheiro.
+    print(texto)
+    logger.info("Legendas locais gravadas em %s; o Drive não foi usado", txt_path, extra={"client": cliente.name, "stage": "local"})
+    return SAIDA_OK
+
+
+def _caminhos_locais_livres(pasta: str, base: str) -> tuple[str, str]:
+    """Evita substituir outputs anteriores: usa um sufixo se o nome já existir."""
+    txt = caminho_dentro_de(pasta, f"{base}.txt")
+    js = caminho_dentro_de(pasta, f"{base}.json")
+    if not os.path.exists(txt) and not os.path.exists(js):
+        return txt, js
+    n = 2
+    while True:
+        txt = caminho_dentro_de(pasta, f"{base}-{n}.txt")
+        js = caminho_dentro_de(pasta, f"{base}-{n}.json")
+        if not os.path.exists(txt) and not os.path.exists(js):
+            return txt, js
+        n += 1
 
 
 if __name__ == "__main__":
