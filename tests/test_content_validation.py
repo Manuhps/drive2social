@@ -196,33 +196,29 @@ def test_formatar_txt_legivel():
 
 # --- Verificações novas: frases, CTA, PT-BR, título do YouTube e legendas iguais ---
 
-# Excertos das duas legendas más do teste real (não são transcrições completas).
-LEGENDA_MA_DIOGO = (
-    "A forma como estruturamos a relação com o cliente dita o sucesso da negociação. "
-    "Quando demonstramos valor real e um acompanhamento personalizado em várias etapas, "
-    "o preço deixa de ser o único critério de decisão."
+# Legendas inventadas para os testes. Não usam clientes, vídeos nem textos reais.
+LEGENDA_MA_FORMATO = (
+    "A forma como a loja prepara a prova de café resume o ritual da manhã. "
+    "Quando o cliente vê o método em várias etapas, o preço deixa de ser o único critério."
 )
-TITULO_MAU_DIOGO = "Por que os clientes não discutem a comissão"
-LEGENDA_MA_NELSON = (
-    "A escolha de materiais naturais como a madeira de sucupira eleva o conforto térmico "
-    "e visual dos espaços. Este tipo de detalhe construtivo é fundamental para garantir "
-    "uma casa mais acolhedora e com maior durabilidade."
+TITULO_MAU_PTBR = "Por que o café muda de sabor"
+LEGENDA_COM_MATERIAL = (
+    "A escolha de madeira de carvalho eleva o conforto térmico e visual dos espaços. "
+    "Este tipo de detalhe é fundamental para garantir uma sala mais acolhedora."
 )
 
-# Reescritas do Central, sem CTA. Têm de passar a validação determinística.
-REESCRITA_DIOGO = (
-    "Para um proprietário, discutir a comissão antes de perceber o que o serviço inclui "
-    "é comparar números sem saber o que está por trás deles. Pedir que lhe expliquem o "
-    "acompanhamento previsto, da angariação até à escritura, ajuda a perceber o que está a pagar."
+# Reescritas inventadas, sem CTA. Têm de passar a validação determinística.
+REESCRITA_BOA_1 = (
+    "Para quem compra café em grão, comparar só o preço deixa de fora o tempo de prova "
+    "e a forma como o lote foi guardado. Pedir a data de torra ajuda a perceber o que se leva para casa."
 )
-REESCRITA_NELSON = (
-    "Há casas que só se percebem ao vivo, e esta é uma delas. Numa visita, vale a pena "
-    "percorrer as divisões com calma e imaginar como seria o dia a dia ali, antes de decidir."
+REESCRITA_BOA_2 = (
+    "Há cafés que só se percebem depois da primeira chávena. Vale a pena provar com calma "
+    "e notar se o amargor combina com o pequeno-almoço, antes de escolher o lote."
 )
-REESCRITA_D3 = (
-    "Antes de assinares com uma imobiliária, pede que te expliquem o que está incluído "
-    "no serviço, desde a preparação da casa até à escritura. Comparar propostas com essa "
-    "lista à frente dá uma base mais justa do que olhar só para um número."
+REESCRITA_CONSELHO = (
+    "Antes de levares um saco novo, pede que te expliquem a origem e a data de torra. "
+    "Comparar dois lotes com essa informação dá uma base mais justa do que olhar só para o preço."
 )
 
 
@@ -264,8 +260,8 @@ def test_cta_comuns_sao_rejeitados(cta):
 
 def test_conselho_ao_espectador_nao_e_cta():
     # «pede que te expliquem» é conselho ao espectador, não um pedido à marca.
-    saida = validar_saida(_saida_com(REESCRITA_D3), plataformas=["instagram", "facebook", "tiktok", "youtube_shorts"])
-    assert saida.captions.instagram == REESCRITA_D3
+    saida = validar_saida(_saida_com(REESCRITA_CONSELHO), plataformas=["instagram", "facebook", "tiktok", "youtube_shorts"])
+    assert saida.captions.instagram == REESCRITA_CONSELHO
 
 
 @pytest.mark.parametrize("texto", [
@@ -294,13 +290,13 @@ def test_ptpt_correcto_nao_e_falso_positivo(texto):
 
 
 def test_titulo_youtube_por_que_e_rejeitado():
-    dados = _saida_com(REESCRITA_DIOGO, titulo=TITULO_MAU_DIOGO)
+    dados = _saida_com(REESCRITA_BOA_1, titulo=TITULO_MAU_PTBR)
     with pytest.raises(ConteudoInvalido, match="youtube_shorts.title"):
         validar_saida(dados, plataformas=["instagram", "youtube_shorts"])
 
 
 def test_titulo_youtube_segue_regras_gerais():
-    dados = _saida_com(REESCRITA_DIOGO, titulo="Porque é que o valor não é um único número")
+    dados = _saida_com(REESCRITA_BOA_1, titulo="Porque é que a data de torra importa")
     saida = validar_saida(dados, plataformas=["instagram", "youtube_shorts"])
     assert saida.captions.youtube_shorts.title.startswith("Porque é que")
 
@@ -312,25 +308,25 @@ def test_legendas_diferentes_entre_plataformas_sao_rejeitadas():
         validar_saida(dados, plataformas=["instagram", "facebook"])
 
 
-def test_reescritas_do_central_passam_validacao():
-    for texto in (REESCRITA_DIOGO, REESCRITA_NELSON, REESCRITA_D3):
+def test_reescritas_neutras_passam_validacao():
+    for texto in (REESCRITA_BOA_1, REESCRITA_BOA_2, REESCRITA_CONSELHO):
         saida = validar_saida(
-            _saida_com(texto, titulo="O valor não é um único número"),
+            _saida_com(texto, titulo="A data de torra importa"),
             plataformas=["instagram", "facebook", "tiktok", "youtube_shorts"],
         )
         assert saida.captions.instagram == texto
 
 
-def test_legendas_mas_do_teste_ainda_passam_so_o_formato():
+def test_legendas_mas_inventadas_ainda_passam_so_o_formato():
     # A validação determinística ainda não apanha a paráfrase nem os factos inventados.
-    # O título do Diogo falha por «Por que»; a legenda do Nelson, sozinha, ainda passa.
+    # O título com «Por que» falha; a legenda com o material, sozinha, ainda passa o formato.
     with pytest.raises(ConteudoInvalido, match="youtube_shorts.title"):
         validar_saida(
-            _saida_com(LEGENDA_MA_DIOGO, titulo=TITULO_MAU_DIOGO),
+            _saida_com(LEGENDA_MA_FORMATO, titulo=TITULO_MAU_PTBR),
             plataformas=["instagram", "youtube_shorts"],
         )
     saida = validar_saida(
-        _saida_com(LEGENDA_MA_NELSON, titulo="Visita a uma moradia"),
+        _saida_com(LEGENDA_COM_MATERIAL, titulo="Madeira na sala"),
         plataformas=["instagram", "facebook", "tiktok", "youtube_shorts"],
     )
-    assert "sucupira" in saida.captions.instagram
+    assert "carvalho" in saida.captions.instagram
