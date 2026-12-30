@@ -203,3 +203,40 @@ class FornecedorOpenRouter:
 
         dados = executar_com_retry(_chamar, operacao="openrouter_generate", contexto=contexto)
         return _extrair_texto(dados)
+
+    def gerar_json_texto(
+        self,
+        *,
+        instrucoes: str,
+        pedido: str,
+        schema: dict,
+        contexto: dict,
+    ) -> str:
+        """Pedido só de texto: não lê nem envia o MP4 outra vez."""
+        payload = {
+            "model": self.modelo,
+            "instructions": instrucoes,
+            "input": [
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": pedido}],
+                }
+            ],
+            "temperature": 0.7,
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": NOME_SCHEMA,
+                    "strict": True,
+                    "schema": schema_estrito(schema),
+                }
+            },
+            "provider": {"require_parameters": True},
+            "stream": False,
+        }
+
+        def _chamar():
+            return self._enviar(self._api_key, payload, OPENROUTER_TIMEOUT_SEC)
+
+        dados = executar_com_retry(_chamar, operacao="openrouter_generate_texto", contexto=contexto)
+        return _extrair_texto(dados)

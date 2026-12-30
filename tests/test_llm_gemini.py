@@ -99,3 +99,16 @@ def test_processamento_falhado(video):
         _gerar(cliente, video)
     cliente.models.generate_content.assert_not_called()
     cliente.files.delete.assert_called_once()
+
+
+def test_gerar_json_texto_nao_faz_upload_do_video():
+    cliente = _cliente(texto='{"aceite":true}')
+    fornecedor = FornecedorGemini(api_key="chave-teste", modelo="gemini-3.1-flash-lite", cliente=cliente)
+    texto = fornecedor.gerar_json_texto(
+        instrucoes="revê", pedido="Revê.", schema=SCHEMA, contexto=CONTEXTO,
+    )
+    assert texto == '{"aceite":true}'
+    cliente.files.upload.assert_not_called()
+    cliente.files.delete.assert_not_called()
+    kwargs = cliente.models.generate_content.call_args.kwargs
+    assert kwargs["contents"] == ["Revê."]

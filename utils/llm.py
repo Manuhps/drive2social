@@ -18,7 +18,12 @@ FORNECEDORES_VALIDOS = (FORNECEDOR_GEMINI, FORNECEDOR_OPENROUTER)
 MODELO_GEMINI_POR_DEFEITO = "gemini-3.1-flash-lite"
 
 # Pedido de utilizador comum aos dois fornecedores. O formato JSON é definido no nó.
-PEDIDO_UTILIZADOR = "Analisa o vídeo e devolve o JSON com o cenário e as legendas por plataforma."
+PEDIDO_EXTRACAO = (
+    "Analisa o vídeo por completo: o que é dito, o texto no ecrã e as imagens. "
+    "Devolve só o JSON da extração. Não escrevas legendas."
+)
+PEDIDO_ESCRITA = "Escreve as legendas com base na lista proibida e devolve o JSON pedido."
+PEDIDO_REVISAO = "Revê as legendas contra a lista proibida e devolve o JSON da revisão."
 
 
 class ConfigLLMInvalida(ValueError):
@@ -41,6 +46,16 @@ class FornecedorLLM(Protocol):
         contexto: dict,
     ) -> str:
         """Envia o vídeo e devolve o texto da resposta (JSON em bruto)."""
+
+    def gerar_json_texto(
+        self,
+        *,
+        instrucoes: str,
+        pedido: str,
+        schema: dict,
+        contexto: dict,
+    ) -> str:
+        """Pedido só de texto, sem reenviar o vídeo. Usado na escrita e na revisão."""
 
 
 def _texto_env(nome: str) -> str:

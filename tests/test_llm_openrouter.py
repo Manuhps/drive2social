@@ -150,3 +150,15 @@ def test_http_error_nao_inclui_corpo_completo():
     mensagem = OR._mensagem_http(erro)
     assert "401" in mensagem
     assert "chave invalida" in mensagem
+
+
+def test_gerar_json_texto_nao_envia_video():
+    enviar = mock.Mock(return_value=RESPOSTA_OK)
+    fornecedor = FornecedorOpenRouter(api_key="sk-or-teste-chave", modelo="google/gemini-flash", enviar=enviar)
+    assert fornecedor.gerar_json_texto(
+        instrucoes="revê", pedido="Revê.", schema=SCHEMA, contexto=CONTEXTO,
+    ) == '{"scenario":"ok"}'
+    payload = enviar.call_args.args[1]
+    partes = payload["input"][0]["content"]
+    assert partes == [{"type": "input_text", "text": "Revê."}]
+    assert all(p.get("type") != "input_video" for p in partes)

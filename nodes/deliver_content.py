@@ -7,7 +7,7 @@ import threading
 from agent.graph import AgentState
 from config.validation import caminho_dentro_de, nome_cliente_seguro
 from storage import db
-from utils.content import POST_KIND_PRINCIPAL, formatar_txt
+from utils.content import POST_KIND_PRINCIPAL, formatar_txt, normalizar_cenario
 from utils.retry import executar_com_retry
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,8 @@ def _cenario_repete_ultimo(client_name: str, post_kind: str, scenario: str | Non
     if post_kind != POST_KIND_PRINCIPAL or not scenario:
         return False
     ultimo = db.ultimo_cenario_principal(client_name, excluir_video_id=video_id)
-    return bool(ultimo) and ultimo == scenario
+    # Compara sem acentos, para «Escritório» e «escritorio» contarem como o mesmo cenário.
+    return bool(ultimo) and normalizar_cenario(ultimo) == normalizar_cenario(scenario)
 
 
 def deliver_content_node(state: AgentState) -> dict:
@@ -119,6 +120,14 @@ def deliver_content_node(state: AgentState) -> dict:
         if final_description == "SKIP_NO_NEW_VIDEOS" or video_path == "SKIP_NO_NEW_VIDEOS":
             logger.info("Sem novos conteúdos para entregar", extra={"client": client_name, "stage": "deliver"})
             return {}
+
+        # Um rascunho rejeitado nunca segue para o Drive nem para uma publicação.
+        if (pacote or {}).get("estado") == "rascunho_rejeitado":
+            motivo = state.get("error") or "Rascunho rejeitado: não pode ser entregue."
+            logger.error("%s não entregue; o rascunho rejeitado não é uma legenda final", original_filename,
+                         extra={"client": client_name, "video_id": video_file_id, "stage": "deliver", "error": motivo})
+            _registar_erro(video_file_id, motivo, client_name)
+            return {"error": motivo}
 
         # 2. Houve erro num nó anterior ou a descrição está vazia: não entregar, registar o erro
         erro = state.get("error")

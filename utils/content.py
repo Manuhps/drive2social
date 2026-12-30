@@ -92,6 +92,18 @@ _PTBR_RE = re.compile(
 # «Por que» no início da frase é a forma brasileira; em PT-PT usa-se «Porque é que».
 _POR_QUE_INICIO_RE = re.compile(r"(?:^|[.!?]\s+)por\s+que\b", re.IGNORECASE)
 
+# Tom de brochura visto nas legendas que a revisão deixou passar.
+_BROCHURA_RE = re.compile(
+    r"(?:"
+    r"perce[cç][aã]o de valor"
+    r"|valor percebido"
+    r"|entendimento profundo"
+    r"|conhecimento profundo"
+    r"|rigor na an[aá]lise"
+    r")",
+    re.IGNORECASE,
+)
+
 # Hashtag: cardinal seguido de letra ou número (não conta um "#" solto).
 _HASHTAG_RE = re.compile(r"#\w", re.UNICODE)
 
@@ -188,6 +200,11 @@ def _tem_emoji(texto: str) -> bool:
 
 def _tem_abertura_meta(texto: str) -> bool:
     return bool(_ABERTURA_META_RE.search(texto or ""))
+
+
+def tem_tom_brochura(texto: str) -> bool:
+    """Deteta fórmulas abstratas de brochura, sem marcar conselhos concretos."""
+    return bool(_BROCHURA_RE.search(texto or ""))
 
 
 def tem_cta(texto: str) -> bool:
@@ -291,6 +308,8 @@ def _validar_texto_legenda(
         raise ConteudoInvalido(f"{rotulo}: contém uma chamada para ação")
     if _tem_ptbr(texto):
         raise ConteudoInvalido(f"{rotulo}: contém marcas de português do Brasil")
+    if aplicar_frases and tem_tom_brochura(texto):
+        raise ConteudoInvalido(f"{rotulo}: contém tom de brochura")
     if limite is not None:
         tamanho = comprimento_utf16(texto) if contar_utf16 else len(texto)
         if tamanho > limite:
@@ -535,6 +554,15 @@ class PacoteEntrega(BaseModel):
     scenario: str
     scenario_repeats_last: bool
     captions: dict
+    # "aprovado" ou "rascunho_rejeitado". Um rascunho rejeitado nunca é legenda final.
+    estado: str = "aprovado"
+    revisao: dict | None = None
+
+    @model_validator(mode="after")
+    def _estado_conhecido(self):
+        if self.estado not in ("aprovado", "rascunho_rejeitado"):
+            raise ValueError("estado do pacote inválido")
+        return self
 
     @model_validator(mode="after")
     def _tipo_conhecido(self):

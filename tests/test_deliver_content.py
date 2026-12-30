@@ -38,6 +38,28 @@ def test_erro_ou_vazio_nao_entrega_e_regista_erro(ambiente, alteracao):
     assert not video.exists()
 
 
+def test_rascunho_rejeitado_nao_e_entregue(ambiente):
+    tmp_path, video, estado, db = ambiente
+    pacote = {
+        "client": "Cliente Um", "video": "clip.mp4", "video_id": "vid_1",
+        "post_kind": "principal", "scenario": "loja", "scenario_repeats_last": False,
+        "captions": {"instagram": "Texto rejeitado. Segunda frase."},
+        "estado": "rascunho_rejeitado",
+        "revisao": {"motivo": "mesma tese"},
+    }
+    # Mesmo com texto e sem erro, o estado impede a entrega.
+    with mock.patch.object(D, "_upload_txt_to_drive") as upload:
+        resultado = D.deliver_content_node({
+            **estado, "error": None, "final_description": "Texto rejeitado.", "content_package": pacote,
+        })
+    assert resultado.get("error")
+    upload.assert_not_called()
+    assert not (tmp_path / "outputs" / "Cliente_Um" / "clip.txt").exists()
+    registo = db.get_video("vid_1")
+    assert registo["state"] == "error"
+    assert not db.is_processed("vid_1")
+
+
 def test_sucesso_grava_envia_marca_e_limpa(ambiente):
     tmp_path, video, estado, db = ambiente
     with mock.patch.object(D, "_upload_txt_to_drive", return_value="txt_123") as upload:

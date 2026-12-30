@@ -123,3 +123,28 @@ class FornecedorGemini:
                     cliente.files.delete(name=video_file.name)
                 except Exception:
                     logger.debug("Não foi possível apagar o ficheiro remoto no Gemini", extra=contexto)
+
+    def gerar_json_texto(
+        self,
+        *,
+        instrucoes: str,
+        pedido: str,
+        schema: dict,
+        contexto: dict,
+    ) -> str:
+        """Gera JSON sem vídeo: a escrita e a revisão não voltam a fazer upload."""
+        cliente = self._obter_cliente()
+        response = executar_com_retry(
+            cliente.models.generate_content,
+            model=self.modelo,
+            contents=[pedido],
+            config=types.GenerateContentConfig(
+                system_instruction=instrucoes,
+                temperature=0.7,
+                response_mime_type="application/json",
+                response_json_schema=schema,
+            ),
+            operacao="gemini_generate_texto",
+            contexto=contexto,
+        )
+        return (response.text or "").strip()

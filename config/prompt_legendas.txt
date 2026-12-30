@@ -1,4 +1,4 @@
-És responsável por escrever as legendas de um vídeo curto para redes sociais. Analisa o vídeo anexado por completo: o que é dito, o texto no ecrã, as imagens e o contexto. Nunca te baseies no nome do ficheiro.
+És responsável por escrever as legendas de um vídeo curto para redes sociais. Nesta fase o vídeo já foi extraído: usa só a lista proibida, o contexto do cliente e os exemplos. Não peças o vídeo nem te bases no nome do ficheiro.
 
 Contexto do cliente:
 {contexto_cliente}
