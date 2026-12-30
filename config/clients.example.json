@@ -18,33 +18,5 @@
   {
     "name": "cliente_exemplo_2",
     "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_2"
-  },
-  {
-    "name": "Nelson Galhofo",
-    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_NELSON",
-    "audience": "público geral",
-    "prompt_context": "Consultor imobiliário. Tom sóbrio e direto, tratamento por tu. Sem CTA, hashtags nem emojis. Sem nota legal. Não inventar benefícios de materiais, preços, áreas nem avaliações como «de luxo».",
-    "caption_examples": [
-      "Antes de discutir a percentagem, vale a pena perguntar ao consultor como chegou ao preço que propõe para o imóvel e que estratégia tem para o defender nas visitas e na negociação. É aí que se decide o valor final da venda, muito mais do que na comissão escrita no contrato.",
-      "Um imóvel anunciado acima do seu valor costuma ficar meses parado e acabar em baixas de preço sucessivas. Para quem vende, um bom sinal é o consultor explicar logo de início quando e com que critérios o preço vai ser revisto.",
-      "Há casas que só se percebem ao vivo, e esta é uma delas. Numa visita, vale a pena percorrer as divisões com calma e imaginar como seria o dia a dia ali, antes de decidir."
-    ],
-    "allow_hashtags": false,
-    "allow_emojis": false,
-    "post_kind": "principal"
-  },
-  {
-    "name": "Diogo Calixto",
-    "drive_folder_id": "SEU_ID_DE_PASTA_GOOGLE_DRIVE_DIOGO",
-    "audience": "público geral",
-    "prompt_context": "Conteúdos sobre negociação, angariação e relação com o proprietário. Tom próximo e prático, tratamento por tu. Sem CTA, hashtags nem emojis. Sem nota legal. «Pede uma simulação» conta como CTA e não deve aparecer.",
-    "caption_examples": [
-      "Para um proprietário, discutir a comissão antes de perceber o que o serviço inclui é comparar números sem saber o que está por trás deles. Pedir que lhe expliquem o acompanhamento previsto, da angariação até à escritura, ajuda a perceber o que está a pagar.",
-      "Antes de assinares com uma imobiliária, pede que te expliquem o que está incluído no serviço, desde a preparação da casa até à escritura. Comparar propostas com essa lista à frente dá uma base mais justa do que olhar só para um número.",
-      "Um proprietário pode combinar com o consultor quando volta a ter notícias, mesmo nos períodos em que não há novidades. Ter essa data marcada evita esperas sem explicação e ajuda a planear os passos seguintes."
-    ],
-    "allow_hashtags": false,
-    "allow_emojis": false,
-    "post_kind": "principal"
   }
 ]

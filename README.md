@@ -129,7 +129,7 @@ Exemplo de `config/clients.json`:
 
 O prompt de sistema das legendas está em [`config/prompt_legendas.txt`](config/prompt_legendas.txt). O formato JSON (`scenario` e só as plataformas ativas) é definido pelo código, não por esse ficheiro. Os placeholders são substituídos sem `str.format`, para o contexto do cliente poder conter chavetas.
 
-No `prompt_context` convém indicar: área de negócio, tom, regras por plataforma e informação confirmada de produtos. O público vai em `audience` e as legendas aprovadas em `caption_examples`. Nenhum cliente leva CTA. Uma frase solta no contexto **não** liga hashtags nem emojis: isso só acontece com `allow_hashtags` e `allow_emojis`.
+No `prompt_context` convém indicar: área de negócio, tom, regras por plataforma e informação confirmada de produtos. O público vai em `audience` e as legendas aprovadas em `caption_examples`. Preenche estes campos só no `config/clients.json`, que não é versionado. O `clients.example.json` usa clientes inventados. Os `caption_examples` não devem incluir legendas dos vídeos que estás a avaliar: isso enviesa o teste. Nenhum cliente leva CTA. Uma frase solta no contexto **não** liga hashtags nem emojis: isso só acontece com `allow_hashtags` e `allow_emojis`.
 
 O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema para a execução com uma mensagem clara e código de saída 2.
 

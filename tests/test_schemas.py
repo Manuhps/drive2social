@@ -32,15 +32,13 @@ def test_compatibilidade_client_name(tmp_path):
 
 def test_exemplo_versionado_e_valido():
     clientes = load_clients_config("config/clients.example.json")
-    assert len(clientes) == 4
-    por_nome = {c.name: c for c in clientes}
-    assert por_nome["Nelson Galhofo"].audience == "público geral"
-    assert por_nome["Diogo Calixto"].audience == "público geral"
-    assert por_nome["Nelson Galhofo"].legal_note is None
-    assert por_nome["Diogo Calixto"].legal_note is None
-    assert por_nome["Nelson Galhofo"].caption_examples
-    assert por_nome["Diogo Calixto"].caption_examples
-    # Os exemplos versionados não podem levar CTA.
+    assert len(clientes) == 2
+    assert clientes[0].audience == "público geral"
+    assert clientes[0].caption_examples
+    # O exemplo versionado é neutro: sem nomes reais e sem CTA.
+    bruto = open("config/clients.example.json", encoding="utf-8").read().lower()
+    for proibido in ("galhofo", "calixto", "nelson", "diogo"):
+        assert proibido not in bruto
     from utils.content import tem_cta
     for cliente in clientes:
         for exemplo in cliente.caption_examples:
