@@ -43,7 +43,54 @@ LIMITE_TIKTOK_UTF16 = 2200
 LIMITE_YOUTUBE_TITULO = 100
 LIMITE_YOUTUBE_DESCRICAO = 5000
 
+MIN_FRASES = 2
 MAX_FRASES = 3
+
+# Chamadas para ação comuns. Nenhum cliente leva CTA (decisão de 29-30/12/2026).
+# Os padrões cobrem a checklist do guia e os conselhos dirigidos à marca
+# («pede uma simulação»). Conselhos ao espectador («pede que te expliquem»)
+# não entram, para não haver falsos positivos em PT-PT correto.
+_CTA_PADROES = (
+    r"envia(?:-nos| nos)?\s+(?:uma\s+)?mensagem",
+    r"enviem(?:-nos)?\s+(?:uma\s+)?mensagem",
+    r"fala(?:-nos)?\s+connosco",
+    r"fale(?:-nos)?\s+connosco",
+    r"contacta(?:-nos)?",
+    r"contacte(?:-nos)?",
+    r"escreve(?:-nos)?",
+    r"manda(?:-nos)?\s+(?:uma\s+)?mensagem",
+    r"deixa(?:\s+o|\s+um)?\s+coment[aá]rio",
+    r"diz(?:-nos)?\s+nos\s+coment[aá]rios",
+    r"marca(?:r)?\s+(?:uma\s+)?visita",
+    r"link\s+na\s+bio",
+    r"epis[oó]dio\s+completo(?:\s+j[aá]\s+dispon[ií]vel)?",
+    r"pede(?:\s+uma)?\s+simula[cç][aã]o",
+    r"pe[cç]a(?:\s+uma)?\s+simula[cç][aã]o",
+    r"pede(?:\s+j[aá])?\s+(?:o\s+teu\s+|um\s+)?or[cç]amento",
+    r"segue(?:-nos|\s+a\s+p[aá]gina|\s+o\s+perfil|\s+para\s+mais)",
+    r"(?:^|[.!?]\s+)comenta(?:\s+abaixo|\s+aqui)?\b",
+    r"(?:^|[.!?]\s+)segue\b",
+)
+_CTA_RE = re.compile("|".join(f"(?:{p})" for p in _CTA_PADROES), re.IGNORECASE)
+
+# Marcadores de português do Brasil. Evitam-se formas ambíguas em PT-PT
+# («a gente», «legal» no sentido jurídico, «está lindo»).
+_PTBR_RE = re.compile(
+    r"(?:"
+    r"\bvoc[eê]s?\b"
+    r"|\bcontato\b"
+    r"|\btime\b"
+    r"|\b[oô]nibus\b"
+    r"|\bbanheiro\b"
+    r"|\bcelular\b"
+    r"|\b(?:estou|estás|está|estamos|estão|estava|estavas|estávamos|estavam|"
+    r"estive|estiveste|esteve|estivemos|estiveram)\s+"
+    r"(?!a\s)(?!(?:lindo|linda|lindos|lindas)\b)\w+(?:ando|endo|indo)\b"
+    r")",
+    re.IGNORECASE,
+)
+# «Por que» no início da frase é a forma brasileira; em PT-PT usa-se «Porque é que».
+_POR_QUE_INICIO_RE = re.compile(r"(?:^|[.!?]\s+)por\s+que\b", re.IGNORECASE)
 
 # Hashtag: cardinal seguido de letra ou número (não conta um "#" solto).
 _HASHTAG_RE = re.compile(r"#\w", re.UNICODE)
@@ -143,6 +190,17 @@ def _tem_abertura_meta(texto: str) -> bool:
     return bool(_ABERTURA_META_RE.search(texto or ""))
 
 
+def _tem_cta(texto: str) -> bool:
+    """Deteta chamadas para ação comuns, incluindo conselhos dirigidos à marca."""
+    return bool(_CTA_RE.search(texto or ""))
+
+
+def _tem_ptbr(texto: str) -> bool:
+    """Deteta marcadores claros de PT-BR, sem marcar PT-PT correto."""
+    t = texto or ""
+    return bool(_PTBR_RE.search(t) or _POR_QUE_INICIO_RE.search(t))
+
+
 def _um_paragrafo(texto: str) -> bool:
     # Um único parágrafo: sem linhas em branco e sem mudanças de linha.
     return "\n" not in (texto or "").strip()
@@ -219,8 +277,15 @@ def _validar_texto_legenda(
         raise ConteudoInvalido(f"{rotulo}: deve ser um único parágrafo")
     if aplicar_frases:
         n_frases = contar_frases(texto)
+        if n_frases < MIN_FRASES:
+            raise ConteudoInvalido(f"{rotulo}: tem {n_frases} frases (mínimo {MIN_FRASES})")
         if n_frases > MAX_FRASES:
             raise ConteudoInvalido(f"{rotulo}: tem {n_frases} frases (máximo {MAX_FRASES})")
+    # CTA e PT-BR aplicam-se também ao título do YouTube: segue as regras gerais, em PT-PT.
+    if _tem_cta(texto):
+        raise ConteudoInvalido(f"{rotulo}: contém uma chamada para ação")
+    if _tem_ptbr(texto):
+        raise ConteudoInvalido(f"{rotulo}: contém marcas de português do Brasil")
     if limite is not None:
         tamanho = comprimento_utf16(texto) if contar_utf16 else len(texto)
         if tamanho > limite:
@@ -297,7 +362,28 @@ def validar_saida(
             allow_hashtags=allow_hashtags, allow_emojis=allow_emojis,
             limite=LIMITE_YOUTUBE_DESCRICAO, unidade="caracteres",
         )
+
+    # Instagram, Facebook e TikTok usam a mesma legenda, sem título.
+    _validar_legendas_iguais(legendas, plataformas)
     return saida
+
+
+def _validar_legendas_iguais(legendas: LegendasPorPlataforma, plataformas: list[str]) -> None:
+    """Garante a mesma legenda no Instagram, Facebook e TikTok, e a mesma descrição no YouTube."""
+    textos = []
+    for plataforma in ("instagram", "facebook", "tiktok"):
+        if plataforma in plataformas:
+            textos.append((plataforma, getattr(legendas, plataforma) or ""))
+    if "youtube_shorts" in plataformas and legendas.youtube_shorts is not None:
+        textos.append(("youtube_shorts.description", legendas.youtube_shorts.description or ""))
+    if len(textos) < 2:
+        return
+    referencia = textos[0][1]
+    diferentes = [nome for nome, texto in textos[1:] if texto != referencia]
+    if diferentes:
+        raise ConteudoInvalido(
+            "Instagram, Facebook, TikTok e a descrição do YouTube têm de usar a mesma legenda"
+        )
 
 
 def legendas_para_dict(saida: SaidaGemini, plataformas: list[str]) -> dict:

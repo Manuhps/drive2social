@@ -262,7 +262,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 
 **Fase 3: IA e integração**
 - ~~Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts)~~ (feito na Fase 3a: JSON validado, `.txt` e `.json`).
-- ~~Validador determinístico das regras de escrita~~ (feito: `utils/content.py`; se falhar, o vídeo fica em `error`). Ainda não há regeneração automática com *LLM-as-a-Judge*.
+- ~~Validador determinístico das regras de escrita~~ (feito: `utils/content.py`; se falhar, o vídeo fica em `error`). Verifica também o mínimo de 2 frases, CTA, marcas de PT-BR, o título do YouTube e a mesma legenda no Instagram, Facebook e TikTok. Ainda não há regeneração automática com *LLM-as-a-Judge*.
 - ~~Sinalização de cenário repetido nas publicações principais~~ (feito: `scenario_repeats_last`; não bloqueia). A alternância ativa de cenários ainda não existe.
 - Simulação da janela deslizante de 24 horas antes de agendar (limite de 15 publicações por 24 horas no TikTok).
 - Integração opcional com o **Postiz**, só em modo rascunho.
