@@ -40,6 +40,7 @@ Repositório: https://github.com/Manuhps/drive2social
 - As fases 1 e 2 estão em `main`, incluindo o Docker (`Dockerfile`, `docker-compose.yml` e verificação da imagem no CI).
 - A Fase 3a inclui a saída por plataforma, a validação das legendas e a sinalização de cenário.
 - A geração extrai o vídeo, escreve com lista proibida e revê. `--local-video` gera a partir de um MP4 local, sem Drive.
+- Não versiones nomes, legendas nem contexto reais de clientes. Isso fica só em `config/clients.json`.
 - O resto da Fase 3 ainda não começou: limite de 24h do TikTok, agendamento e Postiz só em rascunho.
 - Não comeces o resto da Fase 3 sem o Manuel pedir.
 - Os IDs antigos de pastas do Drive continuam no histórico do git, no commit inicial. Não os copies para ficheiros novos.

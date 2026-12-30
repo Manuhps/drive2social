@@ -210,6 +210,48 @@ def test_local_video_grava_outputs_sem_drive_nem_apagar_origem(ambiente, tmp_pat
     assert (saida / "loja" / "clip.json").exists()
 
 
+def test_local_video_mostra_legenda_e_nao_substitui_outputs(ambiente, tmp_path, monkeypatch, capsys):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"mp4")
+    saida = tmp_path / "outputs"
+    monkeypatch.setattr(main, "OUTPUTS_DIR", str(saida))
+    pasta = saida / "loja"
+    pasta.mkdir(parents=True)
+    (pasta / "clip.txt").write_text("anterior", encoding="utf-8")
+    pacote = {
+        "client": "loja", "video": "clip.mp4", "video_id": None, "post_kind": "principal",
+        "scenario": "loja", "scenario_repeats_last": False,
+        "captions": {"instagram": "O aroma chega antes da conversa. Vale a pena sentar e escolher com calma."},
+    }
+
+    with mock.patch.object(main, "generate_description_node", return_value={
+        "final_description": "txt", "content_package": pacote, "scenario": "loja", "post_kind": "principal",
+    }), mock.patch.object(main, "validar_config_llm", return_value={"fornecedor": "gemini", "modelo": "m"}):
+        assert main.main(["--local-video", str(video), "--client", "loja"]) == 0
+    assert (pasta / "clip.txt").read_text(encoding="utf-8") == "anterior"
+    novo = (pasta / "clip-2.txt").read_text(encoding="utf-8")
+    assert "O aroma chega antes da conversa" in novo
+    assert "O aroma chega antes da conversa" in capsys.readouterr().out
+
+
+def test_local_video_aceita_cliente_sem_pasta_do_drive(ambiente, tmp_path, monkeypatch):
+    caminho = tmp_path / "clients.json"
+    caminho.write_text(json.dumps([{"name": "loja"}]), encoding="utf-8")
+    monkeypatch.setattr(main, "CLIENTS_FILE", str(caminho))
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"mp4")
+    monkeypatch.setattr(main, "OUTPUTS_DIR", str(tmp_path / "outputs"))
+    pacote = {
+        "client": "loja", "video": "clip.mp4", "video_id": None, "post_kind": "principal",
+        "scenario": "loja", "scenario_repeats_last": False,
+        "captions": {"instagram": "O aroma chega antes da conversa. Vale a pena sentar e escolher com calma."},
+    }
+    with mock.patch.object(main, "generate_description_node", return_value={
+        "final_description": "txt", "content_package": pacote, "scenario": "loja", "post_kind": "principal",
+    }), mock.patch.object(main, "validar_config_llm", return_value={"fornecedor": "gemini", "modelo": "m"}):
+        assert main.main(["--local-video", str(video), "--client", "loja"]) == 0
+
+
 def test_openrouter_sem_modelo_sai_com_erro_de_config(ambiente, monkeypatch, caplog):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-teste")

@@ -306,7 +306,7 @@ def run_local(args) -> int:
         return SAIDA_CONFIG
     try:
         video_path = _validar_video_local(args.local_video)
-        clientes = select_clients(load_clients_config(CLIENTS_FILE), args.client)
+        clientes = select_clients(load_clients_config(CLIENTS_FILE, exigir_drive=False), args.client)
         config_llm = validar_config_llm()
     except (ConfigError, ConfigLLMInvalida) as e:
         logger.error(str(e), extra={"stage": "config"})
@@ -350,8 +350,13 @@ def run_local(args) -> int:
     try:
         pasta = caminho_dentro_de(OUTPUTS_DIR, nome_cliente_seguro(cliente.name))
         os.makedirs(pasta, exist_ok=True)
-        txt_path = caminho_dentro_de(pasta, f"{base}.txt")
-        json_path = caminho_dentro_de(pasta, f"{base}.json")
+        txt_path, json_path = _caminhos_locais_livres(pasta, base)
+        if os.path.basename(txt_path) != f"{base}.txt":
+            logger.warning(
+                "Já existiam outputs de uma execução anterior; a gravar em %s",
+                os.path.basename(txt_path),
+                extra={"client": cliente.name, "stage": "local"},
+            )
         with open(txt_path, "w", encoding="utf-8") as f:
             f.write(texto)
         if pacote:
@@ -362,8 +367,25 @@ def run_local(args) -> int:
         logger.error("Não foi possível gravar os outputs locais", extra={"client": cliente.name, "error": str(e)})
         return SAIDA_FALHAS
 
-    logger.info("Legendas locais gravadas em outputs/; o Drive não foi usado", extra={"client": cliente.name, "stage": "local"})
+    # A legenda vai para o terminal para não ser preciso abrir o ficheiro.
+    print(texto)
+    logger.info("Legendas locais gravadas em %s; o Drive não foi usado", txt_path, extra={"client": cliente.name, "stage": "local"})
     return SAIDA_OK
+
+
+def _caminhos_locais_livres(pasta: str, base: str) -> tuple[str, str]:
+    """Evita substituir outputs anteriores: usa um sufixo se o nome já existir."""
+    txt = caminho_dentro_de(pasta, f"{base}.txt")
+    js = caminho_dentro_de(pasta, f"{base}.json")
+    if not os.path.exists(txt) and not os.path.exists(js):
+        return txt, js
+    n = 2
+    while True:
+        txt = caminho_dentro_de(pasta, f"{base}-{n}.txt")
+        js = caminho_dentro_de(pasta, f"{base}-{n}.json")
+        if not os.path.exists(txt) and not os.path.exists(js):
+            return txt, js
+        n += 1
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
 - Monta o prompt e o schema JSON; o envio do vídeo fica no fornecedor (`utils/llm.py`). O Gemini continua a fazer upload, polling até `GEMINI_POLL_TIMEOUT_SEC` e `response_json_schema` (existe desde `google-genai` 1.22.0). O OpenRouter envia o MP4 local em base64 pela Responses API, com `text.format` `json_schema` e `require_parameters: true`.
 - O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas. Continua independente do fornecedor, tal como a validação em `utils/content.py`.
-- A geração tem três passos: extração com o vídeo (`utils/revisao.py`), escrita só de texto com a lista proibida, e revisão. Factos concretos repetidos e títulos que copiam o ecrã são rejeitados em código. Há no máximo uma reescrita. A transcrição não entra no pacote nem nos logs. Caminho feliz: 3 chamadas de geração; pior caso: 5.
+- A geração tem três passos: extração com o vídeo (`utils/revisao.py`), escrita só de texto com a lista proibida, e revisão. Factos concretos repetidos e títulos que copiam o ecrã são rejeitados em código. Palavras comuns soltas, como um fragmento de uma linha do ecrã, não chegam para rejeitar. O erro indica o fragmento. A extração tem de sair em PT-PT; se vier em inglês ou com gerúndio brasileiro, repete-se uma vez. A revisão compara a tese da legenda com a do vídeo e rejeita tom de brochura. Há no máximo uma reescrita. As tentativas rejeitadas ficam em `outputs/`. A transcrição não entra no pacote nem nos logs. Caminho feliz: 3 chamadas de geração; pior caso: 6 se a extração for repetida.
 - O contexto do cliente prevalece sobre as regras gerais de estilo do template. A validação determinística em `utils/content.py` continua a aplicar-se: um contexto que peça hashtags não as autoriza se `allow_hashtags` for falso.
 - A nota legal (`legal_note`) é acrescentada pelo código no fim de cada legenda. Não conta para o limite de frases; o total final tem de respeitar o limite de caracteres da plataforma.
 - No Gemini, apaga sempre o ficheiro remoto num `finally`. No OpenRouter não há ficheiro remoto no Gemini; o vídeo segue no pedido e é recusado antes do envio se exceder `OPENROUTER_MAX_VIDEO_MB`.
@@ -98,7 +98,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - `--retry-failed` usa os vídeos em `error` no SQLite (não lista o Drive) e corre o grafo normal para cada um.
 - `--stats` só lê o SQLite.
 - Fora do `--stats` e do `--dry-run`, o arranque valida `LLM_PROVIDER`, a chave do fornecedor e, no OpenRouter, `LLM_MODEL`. Um erro termina com código 2.
-- `--local-video FICHEIRO --client NOME` corre só a geração sobre um MP4 local, grava `outputs/` e não chama o Drive. Não apaga o ficheiro de origem nem atualiza o SQLite.
+- `--local-video FICHEIRO --client NOME` corre só a geração sobre um MP4 local, grava `outputs/` e não chama o Drive. Não apaga o ficheiro de origem nem atualiza o SQLite. Mostra a legenda no terminal e, se o ficheiro já existir, grava um nome novo. Neste modo o `drive_folder_id` pode faltar.
 
 ## 5b. Fornecedores de LLM
 

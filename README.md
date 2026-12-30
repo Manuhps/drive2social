@@ -116,7 +116,7 @@ Exemplo de `config/clients.json`:
 | Campo | Obrigatório | Descrição |
 |---|---|---|
 | `name` | Sim | Nome do cliente (o antigo `client_name` continua a ser aceite) |
-| `drive_folder_id` | Sim | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`) |
+| `drive_folder_id` | Sim na pipeline do Drive | ID da pasta no Google Drive (`^[A-Za-z0-9_-]+$`). No `--local-video` pode omitir-se |
 | `prompt_context` | Não | Contexto extra para o prompt (tom, produto, regras). O contexto prevalece sobre as regras gerais de estilo, mas a validação determinística continua a aplicar-se |
 | `active` | Não (`true`) | `false` exclui o cliente das execuções |
 | `max_videos_per_run` | Não (5) | Máximo de vídeos por execução (>= 1) |
@@ -150,7 +150,7 @@ O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema p
 | `ruff check .` | Lint |
 | `pip-audit -r requirements.txt` | Auditoria de vulnerabilidades nas dependências |
 
-O `--local-video` exige um único `--client`. Não combina com `--dry-run` nem com `--retry-failed`. Não precisa de credenciais do Drive, não envia o `.txt` para o Drive, não apaga o MP4 de origem e não marca o vídeo no SQLite. O `drive_folder_id` continua obrigatório no `clients.json`, mas não é usado neste modo.
+O `--local-video` exige um único `--client`. Não combina com `--dry-run` nem com `--retry-failed`. Não precisa de credenciais do Drive, não envia o `.txt` para o Drive, não apaga o MP4 de origem e não marca o vídeo no SQLite. Neste modo o `drive_folder_id` pode faltar. A legenda aparece no terminal. Se já existir um `.txt` ou `.json` com o mesmo nome, a nova execução grava `nome-2.txt` em vez de substituir o anterior.
 
 Códigos de saída: `0` sem falhas, `1` com vídeos falhados, `2` erro de configuração ou de argumentos.
 
@@ -250,7 +250,7 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 - Execução em lote e manual; não há agendamento nem deteção de novos ficheiros em tempo real.
 - A base de dados SQLite já tem a tabela `posts` (estado por plataforma), mas por agora só os estados `discovered`, `caption_drafted` e `error` são usados pela pipeline.
 - As legendas são um rascunho validado em código e revistas pelo modelo; a revisão humana continua a ser necessária. A transcrição extraída não é gravada em `outputs/` nem nos logs.
-- Cada vídeo usa 3 chamadas de geração no caminho feliz (extração, escrita, revisão) e até 5 se houver reescrita.
+- Cada vídeo usa 3 chamadas de geração no caminho feliz (extração, escrita, revisão) e até 6 se a extração for repetida e houver reescrita. As tentativas rejeitadas ficam em `outputs/`.
 - A sinalização `scenario_repeats_last` compara com a última publicação principal já gravada. A entrega é serializada por cliente, para dois vídeos em paralelo não lerem o mesmo cenário anterior. A sinalização não bloqueia a entrega.
 - O Facebook não tem um limite de caracteres publicado na documentação atual da Graph API; não é aplicado um número inventado.
 - A autenticação OAuth *Desktop* abre um browser no primeiro login, por isso o `config/token.json` tem de ser gerado uma vez fora do contentor antes de usar o Docker (ver [Docker](#docker)).
