@@ -28,9 +28,18 @@ _PALAVRAS_COMUNS = frozenset({
     "sala", "casas", "imovel", "imoveis", "cliente", "clientes", "servico",
 })
 
-# Gerúndio brasileiro e inglês óbvio na extração. «quando» não é gerúndio.
+# Gerúndio solto («incluindo», «referindo-se») é PT-PT válido e não rejeita.
+# Só a construção progressiva brasileira: auxiliar imediatamente seguido de gerúndio.
+_AUXILIAR_PROGRESSIVO = (
+    r"estar|estou|estás|está|estamos|estão|"
+    r"estava|estavas|estávamos|estavam|"
+    r"estive|estiveste|esteve|estivemos|estiveram|"
+    r"ficar|fico|ficas|fica|ficamos|ficam|ficou|ficaram|"
+    r"vou|vais|vai|vamos|vão|"
+    r"continuo|continuas|continua|continuamos|continuam|continuar|continuava|continuavam"
+)
 _GERUNDIO_BR_RE = re.compile(
-    r"\b(?!quando\b)\w+(?:ando|endo|indo)\b",
+    rf"\b(?:{_AUXILIAR_PROGRESSIVO})\s+\w+(?:ando|endo|indo)\b",
     re.IGNORECASE,
 )
 _INGLES_RE = re.compile(

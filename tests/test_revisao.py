@@ -53,10 +53,34 @@ def test_extracao_rejeita_ingles_e_gerundio():
     ingles["scenario"] = "a man showing a luxury house with a pool"
     with pytest.raises(ConteudoInvalido, match="inglês"):
         validar_extracao(ingles)
+    # O teste antigo usava o gerúndio solto «falando». Esse uso é PT-PT válido.
+    # A rejeição passa a exigir a construção progressiva brasileira.
     gerundio = dict(EXTRACAO)
-    gerundio["scenario"] = "um homem falando para a câmara"
+    gerundio["scenario"] = "um homem está falando para a câmara"
     with pytest.raises(ConteudoInvalido, match="gerúndio"):
         validar_extracao(gerundio)
+
+
+@pytest.mark.parametrize("palavra", [
+    "enfatizando", "mencionando", "referindo", "referindo-se", "incluindo", "destacando",
+])
+def test_gerundio_solto_nao_rejeita_extracao(palavra):
+    dados = dict(EXTRACAO)
+    dados["scenario"] = f"uma pessoa {palavra} o espaço"
+    extracao = validar_extracao(dados)
+    assert palavra in extracao.scenario
+
+
+@pytest.mark.parametrize("frase", [
+    "está mostrando a sala",
+    "estou falando para a câmara",
+    "vai explicando o espaço",
+])
+def test_progressivo_brasileiro_rejeita_extracao(frase):
+    dados = dict(EXTRACAO)
+    dados["scenario"] = frase
+    with pytest.raises(ConteudoInvalido, match="gerúndio"):
+        validar_extracao(dados)
 
 
 def test_legenda_ma_repete_facto_concreto():

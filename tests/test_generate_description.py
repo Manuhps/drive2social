@@ -428,8 +428,14 @@ def test_extracao_em_ingles_ou_com_gerundio_e_rejeitada(video):
     assert "Extração" in estado["error"]
     assert "luxury" not in estado["error"]
 
+    # Gerúndio solto já não rejeita; só «está falando».
+    solto = dict(EXTRACAO_OK)
+    solto["scenario"] = "um homem falando para a camara"
+    estado = _correr({"client_name": "c", "video_path": video}, _fornecedor(extracao=solto))
+    assert estado.get("error") is None
+
     gerundio = dict(EXTRACAO_OK)
-    gerundio["scenario"] = "um homem falando para a camara"
+    gerundio["scenario"] = "um homem está falando para a camara"
     estado = _correr({"client_name": "c", "video_path": video}, _fornecedor(extracao=gerundio))
     assert estado["error"]
     assert "gerúndio" in estado["error"]
