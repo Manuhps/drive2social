@@ -28,7 +28,7 @@ O diagrama pode ser editado em [app.diagrams.net](https://app.diagrams.net/) a p
 1. **Entrada:** `python main.py` lê o `config/clients.json` e valida-o com Pydantic (um erro para a execução logo no arranque).
 2. **Listagem:** para cada cliente ativo, lista os MP4 da pasta do Drive e ignora os que o SQLite já dá como tratados (até 5 por execução, ou `max_videos_per_run`).
 3. **fetch_video:** regista o vídeo como `discovered` e descarrega-o (até 5 vídeos em paralelo).
-4. **generate_description:** envia o vídeo ao fornecedor configurado, pede JSON com o cenário visual e uma legenda por plataforma ativa; valida o resultado e, se houver `legal_note`, acrescenta-a no fim. No Gemini, o ficheiro remoto é sempre apagado. No OpenRouter, o MP4 local segue codificado no pedido.
+4. **generate_description:** envia o vídeo ao fornecedor, extrai o que é dito e mostrado, escreve as legendas com essa lista como proibida e revê o resultado. Valida o formato e, se houver `legal_note`, acrescenta-a no fim. No Gemini, o ficheiro remoto é sempre apagado. No OpenRouter, o MP4 local segue codificado só no pedido de extração.
 5. **deliver_content:** grava o `.txt` e o `.json` em `outputs/`, envia o `.txt` para a pasta do cliente e marca `caption_drafted`; se algo falhar marca `error`, que volta a ser tentado com `--retry-failed` ou na execução seguinte. O MP4 temporário é sempre apagado.
 6. **Transversal:** chamadas ao Drive e ao fornecedor de LLM com retries (`tenacity`), logs em texto ou JSON com segredos mascarados.
 
@@ -264,7 +264,8 @@ O projeto usa o scope `drive` porque precisa de ler os MP4 carregados à mão e 
 
 **Fase 3: IA e integração**
 - ~~Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts)~~ (feito na Fase 3a: JSON validado, `.txt` e `.json`).
-- ~~Validador determinístico das regras de escrita~~ (feito: `utils/content.py`; se falhar, o vídeo fica em `error`). Verifica também o mínimo de 2 frases, CTA, marcas de PT-BR, o título do YouTube e a mesma legenda no Instagram, Facebook e TikTok. Ainda não há regeneração automática com *LLM-as-a-Judge*.
+- ~~Validador determinístico das regras de escrita~~ (feito: `utils/content.py`; se falhar, o vídeo fica em `error`). Verifica também o mínimo de 2 frases, CTA, marcas de PT-BR, o título do YouTube e a mesma legenda no Instagram, Facebook e TikTok.
+- Extração do vídeo, escrita com lista proibida e revisão que rejeita paráfrases e factos sem fonte (`utils/revisao.py`). Há no máximo uma reescrita.
 - ~~Sinalização de cenário repetido nas publicações principais~~ (feito: `scenario_repeats_last`; não bloqueia). A alternância ativa de cenários ainda não existe.
 - Simulação da janela deslizante de 24 horas antes de agendar (limite de 15 publicações por 24 horas no TikTok).
 - Integração opcional com o **Postiz**, só em modo rascunho.
