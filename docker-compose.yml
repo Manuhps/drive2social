@@ -3,6 +3,7 @@
 #   docker compose run --rm drive2social --stats
 #   docker compose run --rm drive2social --dry-run
 #   docker compose run --rm drive2social --client loja
+#   docker compose run --rm -v ./clip.mp4:/app/clip.mp4:ro drive2social --local-video /app/clip.mp4 --client loja
 
 services:
   drive2social:

@@ -171,6 +171,45 @@ def test_fornecedor_desconhecido_sai_com_erro_de_config(ambiente, monkeypatch, c
     assert "desconhecido" in caplog.text
 
 
+def test_local_video_exige_um_unico_client(ambiente, caplog):
+    assert main.main(["--local-video", "clip.mp4"]) == main.SAIDA_CONFIG
+    assert "único --client" in caplog.text
+
+
+def test_local_video_ficheiro_em_falta(ambiente, caplog):
+    assert main.main(["--local-video", "nao_existe.mp4", "--client", "loja"]) == main.SAIDA_CONFIG
+    assert "não encontrado" in caplog.text
+
+
+def test_local_video_grava_outputs_sem_drive_nem_apagar_origem(ambiente, tmp_path, monkeypatch):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"mp4")
+    saida = tmp_path / "outputs"
+    monkeypatch.setattr(main, "OUTPUTS_DIR", str(saida))
+    pacote = {
+        "client": "loja", "video": "clip.mp4", "video_id": None, "post_kind": "principal",
+        "scenario": "loja", "scenario_repeats_last": False,
+        "captions": {"instagram": "O aroma chega antes da conversa. Vale a pena sentar e escolher com calma."},
+    }
+
+    def _gerar(estado):
+        assert estado["video_path"] == str(video.resolve())
+        assert estado["drive_folder_id"] is None
+        return {"final_description": "txt", "content_package": pacote, "scenario": "loja", "post_kind": "principal"}
+
+    with mock.patch.object(main, "generate_description_node", side_effect=_gerar), \
+         mock.patch.object(main, "get_unprocessed_videos_list") as lista, \
+         mock.patch("nodes.deliver_content._upload_txt_to_drive") as upload, \
+         mock.patch.object(main, "validar_config_llm", return_value={"fornecedor": "gemini", "modelo": "m"}):
+        assert main.main(["--local-video", str(video), "--client", "loja"]) == 0
+    lista.assert_not_called()
+    upload.assert_not_called()
+    assert video.exists()
+    txt = (saida / "loja" / "clip.txt").read_text(encoding="utf-8")
+    assert "O aroma chega antes da conversa" in txt
+    assert (saida / "loja" / "clip.json").exists()
+
+
 def test_openrouter_sem_modelo_sai_com_erro_de_config(ambiente, monkeypatch, caplog):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-teste")

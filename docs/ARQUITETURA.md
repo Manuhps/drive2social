@@ -34,7 +34,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 | `video_file_id` / `original_filename` | `main.py` | Vídeo a processar |
 | `video_path` | `fetch_video` | Caminho do MP4 temporário local |
 | `final_description` | `generate_description` | Texto formatado das legendas (nunca contém mensagens de erro) |
-| `platforms`, `allow_hashtags`, `allow_emojis`, `post_kind`, `legal_note` | `main.py` | Opções do cliente (e `--post-kind` na CLI) |
+| `platforms`, `allow_hashtags`, `allow_emojis`, `post_kind`, `legal_note`, `audience`, `caption_examples` | `main.py` | Opções do cliente (e `--post-kind` na CLI) |
 | `content_package` / `scenario` | `generate_description` | Pacote estruturado validado e cenário normalizado |
 | `error` | qualquer nó | Motivo da falha; se existir, o vídeo não é marcado como processado |
 
@@ -49,6 +49,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - Se já existir `error`, não faz nada (não gasta chamadas à API).
 - Monta o prompt e o schema JSON; o envio do vídeo fica no fornecedor (`utils/llm.py`). O Gemini continua a fazer upload, polling até `GEMINI_POLL_TIMEOUT_SEC` e `response_json_schema` (existe desde `google-genai` 1.22.0). O OpenRouter envia o MP4 local em base64 pela Responses API, com `text.format` `json_schema` e `require_parameters: true`.
 - O prompt de sistema vem de `config/prompt_legendas.txt`. O código substitui `{contexto_cliente}`, `{regra_hashtags}` e `{regra_emojis}` com `str.replace`, nunca com `str.format`. O formato JSON é acrescentado pelo código e só inclui as plataformas ativas. Continua independente do fornecedor, tal como a validação em `utils/content.py`.
+- A geração tem três passos: extração com o vídeo (`utils/revisao.py`), escrita só de texto com a lista proibida, e revisão. Factos concretos repetidos e títulos que copiam o ecrã são rejeitados em código. Há no máximo uma reescrita. A transcrição não entra no pacote nem nos logs. Caminho feliz: 3 chamadas de geração; pior caso: 5.
 - O contexto do cliente prevalece sobre as regras gerais de estilo do template. A validação determinística em `utils/content.py` continua a aplicar-se: um contexto que peça hashtags não as autoriza se `allow_hashtags` for falso.
 - A nota legal (`legal_note`) é acrescentada pelo código no fim de cada legenda. Não conta para o limite de frases; o total final tem de respeitar o limite de caracteres da plataforma.
 - No Gemini, apaga sempre o ficheiro remoto num `finally`. No OpenRouter não há ficheiro remoto no Gemini; o vídeo segue no pedido e é recusado antes do envio se exceder `OPENROUTER_MAX_VIDEO_MB`.
@@ -97,6 +98,7 @@ O grafo LangGraph é compilado uma vez (`build_app()` em `main.py`) e invocado u
 - `--retry-failed` usa os vídeos em `error` no SQLite (não lista o Drive) e corre o grafo normal para cada um.
 - `--stats` só lê o SQLite.
 - Fora do `--stats` e do `--dry-run`, o arranque valida `LLM_PROVIDER`, a chave do fornecedor e, no OpenRouter, `LLM_MODEL`. Um erro termina com código 2.
+- `--local-video FICHEIRO --client NOME` corre só a geração sobre um MP4 local, grava `outputs/` e não chama o Drive. Não apaga o ficheiro de origem nem atualiza o SQLite.
 
 ## 5b. Fornecedores de LLM
 
@@ -163,7 +165,7 @@ stateDiagram-v2
 
 ### Evolução do grafo
 - ~~Saída estruturada por plataforma (Instagram, Facebook, TikTok, YouTube Shorts)~~ (Fase 3a).
-- ~~Validação determinística das legendas~~ (Fase 3a). A regeneração automática com feedback ainda não existe.
+- ~~Validação determinística das legendas~~ (Fase 3a). A geração passou a extrair, escrever com lista proibida e rever; há no máximo uma reescrita.
 - ~~Sinalização de cenário repetido~~ (Fase 3a). A ordenação para evitar cenários seguidos ainda não existe.
 - Simulação da janela deslizante de 24 horas antes de agendar (máximo de 15 publicações no TikTok).
 - Criação de publicações no Postiz só em modo rascunho, com verificação do estado real depois de criar e deduplicação contra o registo local.
@@ -186,4 +188,4 @@ A Fase 2 inclui agora a execução em Docker (`Dockerfile`, `docker-compose.yml`
 - **Permissões em Linux:** os bind mounts mantêm o dono do anfitrião. Se esse dono não for o `appuser`, o Compose aceita `DOCKER_UID` e `DOCKER_GID` para correr com o UID/GID do utilizador; `/app` tem permissões 1777 com sticky bit para esse caso, sem permitir alterar o código, que pertence ao root.
 - **Variáveis de ambiente:** o `.env` é opcional no Compose (`required: false`); as variáveis reais do ambiente têm prioridade sobre o `.env`.
 
-Estado das fases: a Fase 2 está concluída, incluindo o Docker. A Fase 3a (saída por plataforma, validação das legendas e sinalização de cenário) está feita. O resto da Fase 3 (limite do TikTok, agendamento e Postiz só em rascunho) ainda não começou.
+Estado das fases: a Fase 2 está concluída, incluindo o Docker. A Fase 3a (saída por plataforma, validação das legendas e sinalização de cenário) está feita, com extração, revisão e `--local-video`. O resto da Fase 3 (limite do TikTok, agendamento e Postiz só em rascunho) ainda não começou.
