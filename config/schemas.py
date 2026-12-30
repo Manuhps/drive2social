@@ -10,7 +10,13 @@ import os
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, RootModel, ValidationError, field_validator, model_validator
 
 from config.validation import nome_cliente_seguro, validar_drive_folder_id
-from utils.content import PLATAFORMAS_POR_DEFEITO, PLATAFORMAS_VALIDAS, POST_KIND_PRINCIPAL, POST_KINDS_VALIDOS
+from utils.content import (
+    PLATAFORMAS_POR_DEFEITO,
+    PLATAFORMAS_VALIDAS,
+    POST_KIND_PRINCIPAL,
+    POST_KINDS_VALIDOS,
+    tem_cta,
+)
 
 
 class ConfigError(Exception):
@@ -37,6 +43,10 @@ class ClientConfig(BaseModel):
     post_kind: str = POST_KIND_PRINCIPAL
     # Nota legal opcional: o código acrescenta-a no fim de cada legenda, sem alterações.
     legal_note: str | None = None
+    # Público a quem as legendas se dirigem. Sem dados pessoais.
+    audience: str | None = None
+    # Legendas aprovadas usadas como exemplos (few-shot). Sem CTA.
+    caption_examples: list[str] = Field(default_factory=list)
 
     @field_validator("name")
     @classmethod
@@ -88,6 +98,27 @@ class ClientConfig(BaseModel):
         if valor is not None and not valor:
             raise ValueError("legal_note não pode ser vazio (remove o campo se não for usado)")
         return valor
+
+    @field_validator("audience")
+    @classmethod
+    def _publico(cls, valor: str | None) -> str | None:
+        if valor is not None and not valor:
+            raise ValueError("audience não pode ser vazio (remove o campo se não for usado)")
+        return valor
+
+    @field_validator("caption_examples")
+    @classmethod
+    def _exemplos(cls, valor: list[str]) -> list[str]:
+        limpos = []
+        for i, exemplo in enumerate(valor, 1):
+            if not isinstance(exemplo, str) or not exemplo.strip():
+                raise ValueError(f"caption_examples[{i}] está vazio")
+            texto = exemplo.strip()
+            # Os exemplos ensinam o modelo: um CTA aqui contaminaria as gerações.
+            if tem_cta(texto):
+                raise ValueError(f"caption_examples[{i}] contém uma chamada para ação")
+            limpos.append(texto)
+        return limpos
 
 
 class ClientsFileConfig(RootModel[list[ClientConfig]]):

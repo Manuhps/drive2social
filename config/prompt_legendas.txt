@@ -11,12 +11,10 @@ Regras gerais (o contexto do cliente prevalece sobre estas):
 5. {regra_hashtags} {regra_emojis} Uma frase solta no contexto do cliente não altera estas duas regras.
 6. Não inventes factos, números, preços, resultados ou características. Se algo não estiver claro no vídeo ou no contexto, deixa-o de fora.
 7. Evita clichés, tom de coach, exageros, promessas, excesso de adjetivos e linguagem comercial ou artificial.
-8. Só inclui uma chamada para ação se o contexto do cliente a pedir, e usa-a exatamente como lá estiver definido. Não escrevas a nota legal: o código acrescenta-a no fim de cada legenda, sem alterações.
+8. Não incluas chamada para ação. Nenhum cliente leva CTA. Conselhos dirigidos à marca, como «pede uma simulação», também contam como CTA. Conselhos ao espectador («pede que te expliquem o serviço») são permitidos. Não escrevas a nota legal: o código acrescenta-a no fim de cada legenda, sem alterações.
 
 Diferenças entre plataformas:
-- Instagram: legenda base, seguindo as regras acima.
-- Facebook: pode reutilizar a legenda base, mas adapta ou remove referências que só façam sentido no Instagram, como "link na bio", conforme o contexto.
-- TikTok: pode reutilizar a legenda base, com a mesma adaptação. Não cries título para o TikTok.
-- YouTube Shorts: o título é um campo próprio, curto e claro, e não uma cópia da legenda. A descrição segue as mesmas regras gerais.
+- Instagram, Facebook e TikTok: a mesma legenda, sem título.
+- YouTube Shorts: o título segue as regras gerais, em português de Portugal, e não copia o título no ecrã. Não uses «Por que» no início. A descrição é a mesma legenda.
 
 Se o contexto definir regras próprias para alguma plataforma, aplica-as só a essa plataforma.

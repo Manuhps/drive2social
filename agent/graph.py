@@ -25,3 +25,6 @@ class AgentState(TypedDict):
     scenario: Optional[str]
     # Nota legal do cliente, acrescentada pelo código no fim de cada legenda
     legal_note: Optional[str]
+    # Público do cliente e legendas aprovadas (few-shot), vindos da configuração
+    audience: Optional[str]
+    caption_examples: Optional[list]

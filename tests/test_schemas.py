@@ -33,6 +33,16 @@ def test_compatibilidade_client_name(tmp_path):
 def test_exemplo_versionado_e_valido():
     clientes = load_clients_config("config/clients.example.json")
     assert len(clientes) == 2
+    assert clientes[0].audience == "público geral"
+    assert clientes[0].caption_examples
+    # O exemplo versionado é neutro: sem nomes reais e sem CTA.
+    bruto = open("config/clients.example.json", encoding="utf-8").read().lower()
+    for proibido in ("galhofo", "calixto", "nelson", "diogo"):
+        assert proibido not in bruto
+    from utils.content import tem_cta
+    for cliente in clientes:
+        for exemplo in cliente.caption_examples:
+            assert not tem_cta(exemplo)
 
 
 @pytest.mark.parametrize("cliente,trecho", [
@@ -48,6 +58,9 @@ def test_exemplo_versionado_e_valido():
     ({"name": "a", "drive_folder_id": "p1", "platforms": ["myspace"]}, "platforms"),
     ({"name": "a", "drive_folder_id": "p1", "post_kind": "rascunho"}, "post_kind"),
     ({"name": "a", "drive_folder_id": "p1", "legal_note": "  "}, "legal_note"),
+    ({"name": "a", "drive_folder_id": "p1", "audience": "  "}, "audience"),
+    ({"name": "a", "drive_folder_id": "p1", "caption_examples": [""]}, "caption_examples"),
+    ({"name": "a", "drive_folder_id": "p1", "caption_examples": ["O valor depende do contrato. Envia-nos mensagem."]}, "caption_examples"),
 ])
 def test_config_invalida_com_mensagem_clara(tmp_path, cliente, trecho):
     with pytest.raises(ConfigError) as erro:

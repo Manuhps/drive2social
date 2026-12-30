@@ -124,10 +124,12 @@ Exemplo de `config/clients.json`:
 | `allow_emojis` | Não (`false`) | Se `true`, o prompt permite emojis e a validação deixa de os rejeitar |
 | `post_kind` | Não (`principal`) | `principal` ou `teste`. A CLI `--post-kind` sobrepõe este valor |
 | `legal_note` | Não | Nota legal acrescentada pelo código no fim de cada legenda, sem alterações. O modelo não a deve escrever |
+| `audience` | Não | Público a quem as legendas se dirigem (por exemplo, `público geral`) |
+| `caption_examples` | Não (`[]`) | Lista de legendas aprovadas, sem CTA, usadas como exemplos no prompt |
 
 O prompt de sistema das legendas está em [`config/prompt_legendas.txt`](config/prompt_legendas.txt). O formato JSON (`scenario` e só as plataformas ativas) é definido pelo código, não por esse ficheiro. Os placeholders são substituídos sem `str.format`, para o contexto do cliente poder conter chavetas.
 
-No `prompt_context` convém indicar: área de negócio, público, tom, chamada para ação permitida, regras por plataforma, exemplos de legendas aprovadas e informação confirmada de produtos. Uma frase solta no contexto **não** liga hashtags nem emojis: isso só acontece com `allow_hashtags` e `allow_emojis`.
+No `prompt_context` convém indicar: área de negócio, tom, regras por plataforma e informação confirmada de produtos. O público vai em `audience` e as legendas aprovadas em `caption_examples`. Preenche estes campos só no `config/clients.json`, que não é versionado. O `clients.example.json` usa clientes inventados. Os `caption_examples` não devem incluir legendas dos vídeos que estás a avaliar: isso enviesa o teste. Nenhum cliente leva CTA. Uma frase solta no contexto **não** liga hashtags nem emojis: isso só acontece com `allow_hashtags` e `allow_emojis`.
 
 O ficheiro é validado com Pydantic no arranque. Um erro de JSON ou de esquema para a execução com uma mensagem clara e código de saída 2.
 
