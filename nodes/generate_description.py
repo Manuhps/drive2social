@@ -93,11 +93,15 @@ def _system_prompt(
     post_kind: str,
     cenarios_conhecidos: list[str],
     legal_note: str | None,
+    audience: str | None = None,
+    caption_examples: list[str] | None = None,
 ) -> str:
     """Monta o prompt de sistema: template fixo, opções do cliente e formato JSON."""
     contexto = prompt_context or "(não foi indicado contexto adicional)"
     # O nome do cliente entra no contexto, sem passar pelo formatador.
     contexto_completo = f"Cliente: {client_name}\n{contexto}"
+    if audience:
+        contexto_completo += f"\nPúblico: {audience}"
     prompt = preencher_template(_carregar_template(), contexto_completo, allow_hashtags, allow_emojis)
 
     if post_kind == "teste":
@@ -116,6 +120,15 @@ def _system_prompt(
         )
     if legal_note:
         prompt += "\nHá uma nota legal configurada. Não a escrevas; o código acrescenta-a no fim."
+    else:
+        prompt += "\nEste cliente não tem nota legal."
+
+    exemplos = [e for e in (caption_examples or []) if e]
+    if exemplos:
+        # Few-shot: o modelo vê legendas aprovadas, sem CTA, antes de escrever.
+        prompt += "\n\nLegendas aprovadas deste cliente (segue o estilo, não copies o texto):"
+        for i, exemplo in enumerate(exemplos, 1):
+            prompt += f"\n{i}. {exemplo}"
 
     # O JSON é sempre definido pelo código, à parte do template de estilo.
     prompt += "\n\n" + _instrucoes_formato(plataformas)
@@ -164,6 +177,8 @@ def generate_description_node(state: AgentState) -> dict:
             plataformas=plataformas, allow_hashtags=allow_hashtags,
             allow_emojis=allow_emojis, post_kind=post_kind,
             cenarios_conhecidos=cenarios_conhecidos, legal_note=legal_note,
+            audience=state.get("audience"),
+            caption_examples=state.get("caption_examples"),
         )
         # O fornecedor só envia o vídeo e devolve o JSON; a validação fica neste nó.
         try:

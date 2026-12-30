@@ -190,9 +190,14 @@ def _tem_abertura_meta(texto: str) -> bool:
     return bool(_ABERTURA_META_RE.search(texto or ""))
 
 
-def _tem_cta(texto: str) -> bool:
+def tem_cta(texto: str) -> bool:
     """Deteta chamadas para ação comuns, incluindo conselhos dirigidos à marca."""
     return bool(_CTA_RE.search(texto or ""))
+
+
+def _tem_cta(texto: str) -> bool:
+    """Alias interno; a validação e a configuração usam a mesma regra."""
+    return tem_cta(texto)
 
 
 def _tem_ptbr(texto: str) -> bool:

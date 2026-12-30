@@ -61,7 +61,8 @@ def build_app():
 
 def process_single_video(app, client_name: str, drive_folder_id: str, video_data: dict, prompt_context: str | None = None,
                          platforms: list | None = None, allow_hashtags: bool = False, allow_emojis: bool = False,
-                         post_kind: str = "principal", legal_note: str | None = None):
+                         post_kind: str = "principal", legal_note: str | None = None,
+                         audience: str | None = None, caption_examples: list | None = None):
     """
     Corre o grafo para um único vídeo e devolve (estado_final, tempo_em_segundos).
     """
@@ -82,6 +83,8 @@ def process_single_video(app, client_name: str, drive_folder_id: str, video_data
         "content_package": None,
         "scenario": None,
         "legal_note": legal_note,
+        "audience": audience,
+        "caption_examples": caption_examples or [],
     }
     result = app.invoke(current_state)
     return result, time.time() - start_time
@@ -220,7 +223,7 @@ def run(args) -> int:
                 executor.submit(
                     process_single_video, app, cliente.name, cliente.drive_folder_id, v, cliente.prompt_context,
                     cliente.platforms, cliente.allow_hashtags, cliente.allow_emojis, tipo_publicacao,
-                    cliente.legal_note,
+                    cliente.legal_note, cliente.audience, cliente.caption_examples,
                 ): v
                 for v in videos
             }

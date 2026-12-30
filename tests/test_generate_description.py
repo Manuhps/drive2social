@@ -222,6 +222,22 @@ def test_validacao_falhada_nao_devolve_texto_da_legenda(video):
     assert estado["final_description"] is None
 
 
+def test_exemplos_e_publico_vao_para_o_prompt(video):
+    fornecedor = _fornecedor()
+    exemplo = "O aroma chega antes da conversa. Vale a pena sentar e escolher com calma."
+    _correr({
+        "client_name": "c", "video_path": video,
+        "audience": "público geral",
+        "caption_examples": [exemplo],
+    }, fornecedor)
+    prompt = fornecedor.gerar_json.call_args.kwargs["instrucoes"]
+    assert "Público: público geral" in prompt
+    assert "Legendas aprovadas deste cliente" in prompt
+    assert exemplo in prompt
+    assert "Nenhum cliente leva CTA" in prompt
+    assert "não copia o título no ecrã" in prompt
+
+
 def test_cenarios_conhecidos_vao_para_o_prompt(video, db_isolada):
     db_isolada.mark_caption_drafted("v0", "t", None, None, client_name="c", scenario="carro", post_kind="principal")
     fornecedor = _fornecedor()

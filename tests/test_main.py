@@ -56,6 +56,8 @@ def test_prompt_context_e_limite_chegam_ao_grafo(clientes):
     assert app.invoke.call_args.args[0]["prompt_context"] == "Café"
     assert app.invoke.call_args.args[0]["post_kind"] == "principal"
     assert app.invoke.call_args.args[0]["platforms"] == ["instagram", "facebook", "tiktok", "youtube_shorts"]
+    assert app.invoke.call_args.args[0]["caption_examples"] == []
+    assert app.invoke.call_args.args[0]["audience"] is None
 
 
 def test_config_invalida_devolve_codigo_2(clientes, caplog):
